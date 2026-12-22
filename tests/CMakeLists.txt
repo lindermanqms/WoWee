@@ -430,6 +430,18 @@ target_link_libraries(test_addon_lua_snippets PRIVATE catch2_main lua51)
 add_test(NAME addon_lua_snippets COMMAND test_addon_lua_snippets)
 register_test_target(test_addon_lua_snippets)
 
+# ── test_secure_cmd_options ─────────────────────────────────
+add_executable(test_secure_cmd_options
+    test_secure_cmd_options.cpp
+    ${TEST_COMMON_SOURCES}
+)
+target_include_directories(test_secure_cmd_options PRIVATE ${TEST_INCLUDE_DIRS})
+target_include_directories(test_secure_cmd_options SYSTEM PRIVATE
+    ${TEST_SYSTEM_INCLUDE_DIRS} ${CMAKE_SOURCE_DIR}/extern/lua-5.1.5/src)
+target_link_libraries(test_secure_cmd_options PRIVATE catch2_main lua51)
+add_test(NAME secure_cmd_options COMMAND test_secure_cmd_options)
+register_test_target(test_secure_cmd_options)
+
 # ── framexml_compiles ───────────────────────────────────────
 # Not a unit test: it emits every real FrameXML file and asks Lua itself
 # whether the result compiles. The unit tests above check cases someone

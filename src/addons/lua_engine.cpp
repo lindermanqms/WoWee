@@ -1,4 +1,5 @@
 #include "addons/lua_engine.hpp"
+#include "addons/secure_cmd_options.hpp"
 #include "ui/link_hit.hpp"
 #include "ui/text_markup.hpp"
 #include "ui/plural_escape.hpp"
@@ -8710,13 +8711,6 @@ void LuaEngine::registerCoreAPI() {
         "    frame.offset = math.floor(value / (itemHeight or 1) + 0.5)\n"
         "    if updateFunction then updateFunction() end\n"
         "end\n"
-        // SecureCmdOptionParse - parses conditional macros like [target=focus]
-        "function SecureCmdOptionParse(options)\n"
-        "    if not options then return nil end\n"
-        "    -- Simple: return the unconditional fallback (text after last semicolon or the whole string)\n"
-        "    local result = options:match(';%s*(.-)$') or options:match('^%[.*%]%s*(.-)$') or options\n"
-        "    return result\n"
-        "end\n"
         // ChatFrame message group stubs
         "function ChatFrame_AddMessageGroup(frame, group) end\n"
         "function ChatFrame_RemoveMessageGroup(frame, group) end\n"
@@ -8783,6 +8777,7 @@ void LuaEngine::registerCoreAPI() {
         "end\n"
         "GetCoinText = GetCoinTextureString\n"
     );
+    bootstrap(kSecureCmdOptionsLua);
 
     // RAID_CLASS_COLORS, filled from the same table this client colours a name
     // with rather than written out a second time in Lua. The two copies did
