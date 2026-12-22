@@ -64,6 +64,7 @@
 #include "ui/widget_renderer.hpp"
 #include "pipeline/asset_manager.hpp"
 #include "ui/interface_fonts.hpp"
+#include "framexml_frame_dump.hpp"
 #include "ui/link_hit.hpp"
 #include "game/expansion_profile.hpp"
 #include "game/game_handler.hpp"
@@ -71,8 +72,10 @@
 #include "game/character.hpp"
 #include "game/spell_handler.hpp"
 
+#include <SDL3/SDL_keyboard.h>
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <cstring>
@@ -82,7 +85,23 @@
 #include <set>
 #include <vector>
 
+/// The screen to lay out for: WOWEE_RUN_SIZE=3440x1440, or 1920x1080.
+struct ScreenSize {
+    float w = 1920.0f, h = 1080.0f;
+    ScreenSize() {
+        int width = 0, height = 0;
+        const char* asked = std::getenv("WOWEE_RUN_SIZE");
+        if (asked && std::sscanf(asked, "%dx%d", &width, &height) == 2 && width > 0 && height > 0) {
+            w = static_cast<float>(width);
+            h = static_cast<float>(height);
+        }
+    }
+};
+
 int main(int argc, char** argv) {
+    const ScreenSize screen;
+    const float kScreenW = screen.w, kScreenH = screen.h;
+
     // Its own log file, before anything can open one.
     //
     // The logger truncates whatever it opens, and every process using it took
@@ -181,7 +200,170 @@ int main(int argc, char** argv) {
         // below uses stands in for it. Without it every rect the interface
         // reads while it builds itself answers zero, which is a state the
         // client is not in and so not one worth reproducing.
-        engine->widgets().noteScreenSize(1920.0f, 1080.0f);
+        engine->widgets().noteScreenSize(kScreenW, kScreenH);
+    }
+
+    wowee::game::ExpansionRegistry assetExpansions;
+    std::string primaryAssetPath = assetPath;
+    std::string assetFallbackPath;
+    std::string assetExpansionId;
+    if (assetExpansions.initialize(assetPath) > 0) {
+        if (const auto* active = assetExpansions.getActive()) {
+            const std::string expansionManifest = active->dataPath + "/manifest.json";
+            if (!active->dataPath.empty() &&
+                std::filesystem::exists(expansionManifest) &&
+                active->dataPath != assetPath) {
+                primaryAssetPath = active->dataPath;
+                assetFallbackPath = assetPath;
+                assetExpansionId = active->id;
+            }
+        }
+    }
+
+    wowee::pipeline::AssetManager assets;
+    // Before initialize, exactly as application.cpp does it - the fallback
+    // manifest is loaded here and initialize does not clear it.
+    if (!assetFallbackPath.empty())
+        assets.setBaseFallbackPath(assetFallbackPath, assetExpansionId);
+    const bool haveAssets = assets.initialize(primaryAssetPath);
+    if (!haveAssets) {
+        std::printf("== assets: none at %s; texture sizes are unavailable\n",
+                    primaryAssetPath.c_str());
+    } else if (!assetFallbackPath.empty()) {
+        std::printf("== assets: %s over %s (expansion '%s')\n",
+                    primaryAssetPath.c_str(), assetFallbackPath.c_str(),
+                    assetExpansions.getActiveId().c_str());
+    }
+
+    // --player attaches a game handler with a character in it.
+    //
+    // Every binding that matters starts with getGameHandler(L) and returns
+    // at once when it is null, which is what the runner has always had. So
+    // a check could reach a handler and never reach the thing the handler
+    // asks the client - UnitFactionGroup answers nothing, PickupSpell
+    // picks up nothing, and the failures that follow are the harness's,
+    // not the interface's.
+    //
+    // Nothing here talks to a server: the services are all null pointers,
+    // which GameHandler accepts, and the character is set directly.
+    //
+    // Before the interface loads, as in the client: an addon reads its faction,
+    // realm and spell names while its files run.
+    if (std::any_of(argv + 2, argv + argc,
+                    [](const char* a) { return std::strcmp(a, "--player") == 0; })) {
+        static wowee::game::GameServices svc;
+        // The real asset manager, so bindings that read a DBC - quest reward
+        // XP from QuestXP.dbc, zone names from AreaTable - answer for real
+        // rather than the empty they give with no assets behind them.
+        if (haveAssets) svc.assetManager = &assets;
+        static wowee::game::GameHandler gh(svc);
+        constexpr uint64_t kGuid = 0x0000000000000001ull;
+        gh.setPlayerGuid(kGuid);
+        // Through the character list, because that is where the client
+        // reads it from: getPlayerRace and getPlayerClass both go via
+        // getActiveCharacter, so setting playerRace_ alone left every one
+        // of them answering zero and the whole thing pointless.
+        wowee::game::Character ch{};
+        ch.guid = kGuid;
+        ch.name = "Headless";
+        ch.race = wowee::game::Race::HUMAN;
+        ch.characterClass = wowee::game::Class::WARRIOR;
+        ch.gender = wowee::game::Gender::MALE;
+        ch.level = 80;
+        gh.charactersRef().clear();
+        gh.charactersRef().push_back(ch);
+        gh.setActiveCharacterGuid(kGuid);
+        gh.playerRaceRef() = wowee::game::Race::HUMAN;
+        // Base stats, so the character-sheet stat conversions (crit from
+        // agility, etc.) have something to read. str, agi, sta, int, spirit.
+        gh.playerStatsArr()[0] = 150;
+        gh.playerStatsArr()[1] = 200;  // agility
+        gh.playerStatsArr()[2] = 300;
+        gh.playerStatsArr()[3] = 50;
+        gh.playerStatsArr()[4] = 60;
+        gh.serverPlayerLevelRef() = 80;  // the level the game-table lookups use
+        gh.playerCombatRatingsRef()[1] = 148;  // CR_DEFENSE_SKILL, for UnitDefense
+        gh.playerCombatRatingsRef()[2] = 100;  // CR_DODGE, for GetCombatRatingBonus
+        gh.playerCombatRatingsRef()[24] = 100; // CR_ARMOR_PENETRATION, for GetArmorPenetration
+        gh.playerManaRegenRef() = 172.5f;        // per second, not casting, for GetManaRegen
+        gh.playerManaRegenCastingRef() = 50.0f;  // per second, while casting
+        // A few spells, so the spellbook is not empty. getSpellBookTabs
+        // rebuilds itself from the known set whenever the count changes,
+        // so adding them is all that is needed - and without them
+        // PickupSpell resolves slot 1 to nothing and every drag out of the
+        // book is a no-op that looks like a broken drag.
+        if (auto* sh = gh.getSpellHandler()) {
+            for (uint32_t id : {133u, 168u, 116u}) sh->addKnownSpell(id);
+        }
+        // A spell icon path for every id, so GetSpellTexture answers
+        // non-empty. Without it SpellButton_UpdateButton hides the icon and
+        // SpellButton_OnDrag's `not IconTexture:IsShown()` guard returns
+        // before PickupSpell - a drag that looks broken but is only a
+        // spellbook with no icons, which is what the client draws over a
+        // realm and the harness cannot. The path need not resolve to pixels;
+        // the guard only asks whether the texture is shown.
+        gh.setSpellIconPathResolver(
+            [](uint32_t) { return std::string("Interface\\Icons\\INV_Misc_QuestionMark"); });
+        // A quest in the log, with the text the server sends only on
+        // query, so the quest-log detail has something real to lay out.
+        // Without it GetQuestLogQuestText answers empty and "the
+        // description is blank" cannot be told from "there was no quest".
+        if (auto* qh = gh.getQuestHandler()) {
+            auto& log = qh->questLogRef();
+            if (log.empty()) {
+                wowee::game::QuestHandler::QuestLogEntry q{};
+                q.questId = 375;
+                q.title = "The Chill of Death";
+                q.objectives = "Speak with Apothecary Johaan in Brill.";
+                q.description =
+                    "It's so cold, now. The Plague of Undeath crawls "
+                    "through my veins, and yet I feel nothing but the "
+                    "endless winter of the grave. Seek out Johaan - he "
+                    "alone may know what has become of me.";
+                q.zoneOrSort = 130;  // Silverpine Forest
+                q.level = 1;
+                q.rewardXPId = 5;    // QuestXP.dbc row 0 (level 1) col 5 = 80
+                q.rewardHonor = 250;
+                q.rewardTalents = 1;
+                q.rewardArenaPoints = 100;
+                q.rewardTitleId = 6;  // CharTitles.dbc id 6 = "Knight %s"
+                q.factionRewards[0] = {69, 5, 0};  // faction 69, value idx 5 -> 250 rep
+                log.push_back(q);
+                gh.setSelectedQuestLogIndex(1);
+            }
+        }
+        if (auto* engine = mgr.getLuaEngine()) engine->setGameHandler(&gh);
+        // And an entity, because a character alone is not a unit.
+        //
+        // resolveUnit answers out of the EntityManager, so with nothing in
+        // it every Unit* binding that goes through it - UnitClass,
+        // UnitName, UnitLevel, UnitExists - returned no values at all, and
+        // FrameXML did strupper(nil) on the second of them. A click sweep
+        // over that reported four raises and every one was the harness's.
+        //
+        // The fields are the ones those bindings read: race and class live
+        // in the low two bytes of UNIT_FIELD_BYTES_0, and the level and
+        // health are read straight off the unit.
+        auto player = std::make_shared<wowee::game::Player>(kGuid);
+        player->setName("Headless");
+        player->setLevel(80);
+        player->setMaxHealth(1000);
+        player->setHealth(1000);
+        player->setPosition(0.0f, 0.0f, 0.0f, 0.0f);
+        {
+            const uint32_t race = static_cast<uint32_t>(wowee::game::Race::HUMAN);
+            const uint32_t klass = static_cast<uint32_t>(wowee::game::Class::WARRIOR);
+            player->setField(
+                wowee::game::fieldIndex(wowee::game::UF::UNIT_FIELD_BYTES_0),
+                race | (klass << 8));
+        }
+        gh.getEntityManager().addEntity(kGuid, player);
+        std::printf("   attached a game handler: %s, race=%u class=%u "
+                    "level=%u\n",
+                    ch.name.c_str(),
+                    static_cast<unsigned>(gh.getPlayerRace()),
+                    static_cast<unsigned>(gh.getPlayerClass()),
+                    static_cast<unsigned>(ch.level));
     }
 
     mgr.setFrameXmlDir(assetPath + "/interface/FrameXML");
@@ -288,7 +470,7 @@ int main(int argc, char** argv) {
     ImGui::CreateContext();
     {
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(1920.0f, 1080.0f);
+        io.DisplaySize = ImVec2(kScreenW, kScreenH);
         io.DeltaTime = 1.0f / 60.0f;
         // The game's own faces where they are on disk, so a label measures
         // what it will really measure. Loading a TTF into an atlas is pure
@@ -309,7 +491,9 @@ int main(int argc, char** argv) {
         int faces = 0;
         for (const char* name : {"frizqt__.ttf", "morpheus.ttf", "skurri.ttf",
                                  "arialn.ttf", "friends.ttf"}) {
-            const std::string file = assetPath + "/misc/fonts/" + name;
+            // Either place an extraction puts them, as the client looks.
+            std::string file = assetPath + "/misc/fonts/" + name;
+            if (!std::filesystem::exists(file)) file = assetPath + "/fonts/" + name;
             ImFontConfig cfg;
             cfg.ExtraSizeScale = wowee::ui::fontEmSizeScaleOfFile(file);
             if (ImFont* f = io.Fonts->AddFontFromFileTTF(file.c_str(), 16.0f, &cfg)) {
@@ -319,11 +503,9 @@ int main(int argc, char** argv) {
         }
         if (faces == 0) io.Fonts->AddFontDefault();
         std::printf("== fonts: %d of 5 of the game's own faces\n", faces);
-        io.Fonts->Build();
-        unsigned char* pixels = nullptr;
-        int fw = 0, fh = 0;
-        io.Fonts->GetTexDataAsRGBA32(&pixels, &fw, &fh);
-        io.Fonts->SetTexID(static_cast<ImTextureID>(1));
+        // The client's backend says the same, and glyphs are then rasterised at
+        // the size they are drawn instead of scaled from one baked size.
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         ImGui::NewFrame();
     }
 
@@ -346,39 +528,12 @@ int main(int argc, char** argv) {
     // replaces models or a DBC for one expansion reaches the client at all.
     // Opening the base path directly, as this used to, reads straight past
     // every such overlay and reports the unmodified game.
-    wowee::game::ExpansionRegistry assetExpansions;
-    std::string primaryAssetPath = assetPath;
-    std::string assetFallbackPath;
-    std::string assetExpansionId;
-    if (assetExpansions.initialize(assetPath) > 0) {
-        if (const auto* active = assetExpansions.getActive()) {
-            const std::string expansionManifest = active->dataPath + "/manifest.json";
-            if (!active->dataPath.empty() &&
-                std::filesystem::exists(expansionManifest) &&
-                active->dataPath != assetPath) {
-                primaryAssetPath = active->dataPath;
-                assetFallbackPath = assetPath;
-                assetExpansionId = active->id;
-            }
-        }
-    }
-
-    wowee::pipeline::AssetManager assets;
-    // Before initialize, exactly as application.cpp does it - the fallback
-    // manifest is loaded here and initialize does not clear it.
-    if (!assetFallbackPath.empty())
-        assets.setBaseFallbackPath(assetFallbackPath, assetExpansionId);
-    const bool haveAssets = assets.initialize(primaryAssetPath);
-    if (!haveAssets) {
-        std::printf("== assets: none at %s; texture sizes are unavailable\n",
-                    primaryAssetPath.c_str());
-    } else if (!assetFallbackPath.empty()) {
-        std::printf("== assets: %s over %s (expansion '%s')\n",
-                    primaryAssetPath.c_str(), assetFallbackPath.c_str(),
-                    assetExpansions.getActiveId().c_str());
-    }
     wowee::ui::WidgetRenderer widgets;
     widgets.initialize(haveAssets ? &assets : nullptr, nullptr);
+    widgets.setTextureUpload([](const std::string& path, const uint8_t* rgba, int w, int h) {
+        return reinterpret_cast<VkDescriptorSet>(
+            static_cast<uintptr_t>(framedump::upload(path, rgba, w, h)));
+    });
 
     // Layout, then the three passes the client runs off the back of it.
     //
@@ -397,9 +552,9 @@ int main(int argc, char** argv) {
     // Same order as the client: visibility first, because a panel's OnShow is
     // what fills it in, and the size of what it filled is what the range is
     // then measured from.
-    auto relayout = [&mgr, &widgets] {
+    auto relayout = [&mgr, &widgets, kScreenW, kScreenH] {
         if (auto* engine = mgr.getLuaEngine()) {
-            widgets.layout(engine->widgets(), 1920.0f, 1080.0f);
+            widgets.layout(engine->widgets(), kScreenW, kScreenH);
             engine->updateVisibility();
             engine->updateSizeChanges();
             engine->updateScrollRanges();
@@ -424,133 +579,7 @@ int main(int argc, char** argv) {
         //
         // Sixteen milliseconds a tick, which is the frame this client aims at,
         // so anything measured in seconds advances at the rate it really would.
-        // --player attaches a game handler with a character in it.
-        //
-        // Every binding that matters starts with getGameHandler(L) and returns
-        // at once when it is null, which is what the runner has always had. So
-        // a check could reach a handler and never reach the thing the handler
-        // asks the client - UnitFactionGroup answers nothing, PickupSpell
-        // picks up nothing, and the failures that follow are the harness's,
-        // not the interface's.
-        //
-        // Nothing here talks to a server: the services are all null pointers,
-        // which GameHandler accepts, and the character is set directly.
-        if (std::strcmp(argv[i], "--player") == 0) {
-            static wowee::game::GameServices svc;
-            // The real asset manager, so bindings that read a DBC - quest reward
-            // XP from QuestXP.dbc, zone names from AreaTable - answer for real
-            // rather than the empty they give with no assets behind them.
-            if (haveAssets) svc.assetManager = &assets;
-            static wowee::game::GameHandler gh(svc);
-            constexpr uint64_t kGuid = 0x0000000000000001ull;
-            gh.setPlayerGuid(kGuid);
-            // Through the character list, because that is where the client
-            // reads it from: getPlayerRace and getPlayerClass both go via
-            // getActiveCharacter, so setting playerRace_ alone left every one
-            // of them answering zero and the whole thing pointless.
-            wowee::game::Character ch{};
-            ch.guid = kGuid;
-            ch.name = "Headless";
-            ch.race = wowee::game::Race::HUMAN;
-            ch.characterClass = wowee::game::Class::WARRIOR;
-            ch.gender = wowee::game::Gender::MALE;
-            ch.level = 80;
-            gh.charactersRef().clear();
-            gh.charactersRef().push_back(ch);
-            gh.setActiveCharacterGuid(kGuid);
-            gh.playerRaceRef() = wowee::game::Race::HUMAN;
-            // Base stats, so the character-sheet stat conversions (crit from
-            // agility, etc.) have something to read. str, agi, sta, int, spirit.
-            gh.playerStatsArr()[0] = 150;
-            gh.playerStatsArr()[1] = 200;  // agility
-            gh.playerStatsArr()[2] = 300;
-            gh.playerStatsArr()[3] = 50;
-            gh.playerStatsArr()[4] = 60;
-            gh.serverPlayerLevelRef() = 80;  // the level the game-table lookups use
-            gh.playerCombatRatingsRef()[1] = 148;  // CR_DEFENSE_SKILL, for UnitDefense
-            gh.playerCombatRatingsRef()[2] = 100;  // CR_DODGE, for GetCombatRatingBonus
-            gh.playerCombatRatingsRef()[24] = 100; // CR_ARMOR_PENETRATION, for GetArmorPenetration
-            gh.playerManaRegenRef() = 172.5f;        // per second, not casting, for GetManaRegen
-            gh.playerManaRegenCastingRef() = 50.0f;  // per second, while casting
-            // A few spells, so the spellbook is not empty. getSpellBookTabs
-            // rebuilds itself from the known set whenever the count changes,
-            // so adding them is all that is needed - and without them
-            // PickupSpell resolves slot 1 to nothing and every drag out of the
-            // book is a no-op that looks like a broken drag.
-            if (auto* sh = gh.getSpellHandler()) {
-                for (uint32_t id : {133u, 168u, 116u}) sh->addKnownSpell(id);
-            }
-            // A spell icon path for every id, so GetSpellTexture answers
-            // non-empty. Without it SpellButton_UpdateButton hides the icon and
-            // SpellButton_OnDrag's `not IconTexture:IsShown()` guard returns
-            // before PickupSpell - a drag that looks broken but is only a
-            // spellbook with no icons, which is what the client draws over a
-            // realm and the harness cannot. The path need not resolve to pixels;
-            // the guard only asks whether the texture is shown.
-            gh.setSpellIconPathResolver(
-                [](uint32_t) { return std::string("Interface\\Icons\\INV_Misc_QuestionMark"); });
-            // A quest in the log, with the text the server sends only on
-            // query, so the quest-log detail has something real to lay out.
-            // Without it GetQuestLogQuestText answers empty and "the
-            // description is blank" cannot be told from "there was no quest".
-            if (auto* qh = gh.getQuestHandler()) {
-                auto& log = qh->questLogRef();
-                if (log.empty()) {
-                    wowee::game::QuestHandler::QuestLogEntry q{};
-                    q.questId = 375;
-                    q.title = "The Chill of Death";
-                    q.objectives = "Speak with Apothecary Johaan in Brill.";
-                    q.description =
-                        "It's so cold, now. The Plague of Undeath crawls "
-                        "through my veins, and yet I feel nothing but the "
-                        "endless winter of the grave. Seek out Johaan - he "
-                        "alone may know what has become of me.";
-                    q.zoneOrSort = 130;  // Silverpine Forest
-                    q.level = 1;
-                    q.rewardXPId = 5;    // QuestXP.dbc row 0 (level 1) col 5 = 80
-                    q.rewardHonor = 250;
-                    q.rewardTalents = 1;
-                    q.rewardArenaPoints = 100;
-                    q.rewardTitleId = 6;  // CharTitles.dbc id 6 = "Knight %s"
-                    q.factionRewards[0] = {69, 5, 0};  // faction 69, value idx 5 -> 250 rep
-                    log.push_back(q);
-                    gh.setSelectedQuestLogIndex(1);
-                }
-            }
-            if (auto* engine = mgr.getLuaEngine()) engine->setGameHandler(&gh);
-            // And an entity, because a character alone is not a unit.
-            //
-            // resolveUnit answers out of the EntityManager, so with nothing in
-            // it every Unit* binding that goes through it - UnitClass,
-            // UnitName, UnitLevel, UnitExists - returned no values at all, and
-            // FrameXML did strupper(nil) on the second of them. A click sweep
-            // over that reported four raises and every one was the harness's.
-            //
-            // The fields are the ones those bindings read: race and class live
-            // in the low two bytes of UNIT_FIELD_BYTES_0, and the level and
-            // health are read straight off the unit.
-            auto player = std::make_shared<wowee::game::Player>(kGuid);
-            player->setName("Headless");
-            player->setLevel(80);
-            player->setMaxHealth(1000);
-            player->setHealth(1000);
-            player->setPosition(0.0f, 0.0f, 0.0f, 0.0f);
-            {
-                const uint32_t race = static_cast<uint32_t>(wowee::game::Race::HUMAN);
-                const uint32_t klass = static_cast<uint32_t>(wowee::game::Class::WARRIOR);
-                player->setField(
-                    wowee::game::fieldIndex(wowee::game::UF::UNIT_FIELD_BYTES_0),
-                    race | (klass << 8));
-            }
-            gh.getEntityManager().addEntity(kGuid, player);
-            std::printf("   attached a game handler: %s, race=%u class=%u "
-                        "level=%u\n",
-                        ch.name.c_str(),
-                        static_cast<unsigned>(gh.getPlayerRace()),
-                        static_cast<unsigned>(gh.getPlayerClass()),
-                        static_cast<unsigned>(ch.level));
-            continue;
-        }
+        if (std::strcmp(argv[i], "--player") == 0) continue;  // done before loading
         // --hit:X,Y says which frame the client's own hit test lands on.
         //
         // Window pixels like --mouse, so the two agree. Reimplementing the
@@ -568,7 +597,7 @@ int main(int argc, char** argv) {
                 // disagree - which read as the drop path being broken when it
                 // was this line.
                 float tx = hx, ty = hy;
-                wowee::ui::mouseToTreeSpace(tx, ty, 1080.0f, engine->widgets().uiScale());
+                wowee::ui::mouseToTreeSpace(tx, ty, kScreenH, engine->widgets().uiScale());
                 const uint32_t id = engine->widgets().hitTest(tx, ty);
                 const auto* w = id ? engine->widgets().get(id) : nullptr;
                 std::printf("   hit at %.0f,%.0f -> %s\n", hx, hy,
@@ -599,7 +628,7 @@ int main(int argc, char** argv) {
             buttons.middle = std::strchr(held, 'M') != nullptr;
             relayout();
             if (auto* engine = mgr.getLuaEngine()) {
-                engine->dispatchMouse(mx, my, 1080.0f, buttons);
+                engine->dispatchMouse(mx, my, kScreenH, buttons);
             }
             std::printf("   mouse at %.0f,%.0f holding '%s'\n", mx, my,
                         held[0] ? held : "nothing");
@@ -619,7 +648,7 @@ int main(int argc, char** argv) {
             relayout();
             bool taken = false;
             if (auto* engine = mgr.getLuaEngine()) {
-                taken = engine->dispatchMouseWheel(mx, 1080.0f - my, delta);
+                taken = engine->dispatchMouseWheel(mx, kScreenH - my, delta);
             }
             std::printf("   wheel %.2f at %.0f,%.0f %s\n", delta, mx, my,
                         taken ? "taken by the interface" : "not taken");
@@ -710,9 +739,44 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "--draw") == 0) {
             relayout();
             if (auto* engine = mgr.getLuaEngine()) {
-                widgets.draw(engine->widgets(), 1920.0f, 1080.0f);
+                widgets.draw(engine->widgets(), kScreenW, kScreenH);
                 std::printf("   drew the tree\n");
             }
+            continue;
+        }
+        // --mods:ctrl+shift holds modifier keys down from here on; --mods: lets go.
+        if (std::strncmp(argv[i], "--mods:", 7) == 0) {
+            const std::string held = argv[i] + 7;
+            const auto has = [&held](const char* key) { return held.find(key) != std::string::npos; };
+            SDL_SetModState(static_cast<SDL_Keymod>((has("shift") ? SDL_KMOD_LSHIFT : 0) |
+                                                    (has("ctrl") ? SDL_KMOD_LCTRL : 0) |
+                                                    (has("alt") ? SDL_KMOD_LALT : 0)));
+            for (const auto& [name, key] : {std::pair{"LSHIFT", "shift"}, {"LCTRL", "ctrl"}, {"LALT", "alt"}}) {
+                mgr.fireEvent("MODIFIER_STATE_CHANGED", {name, has(key) ? "1" : "0"});
+            }
+            continue;
+        }
+        // --frame:DIR draws one frame and writes it out; see framexml_frame_dump.hpp.
+        if (std::strncmp(argv[i], "--frame:", 8) == 0) {
+            relayout();
+            auto* engine = mgr.getLuaEngine();
+            if (!engine) { std::printf("   no engine\n"); ++raised; continue; }
+            // The renderer loads a few textures a frame, so draw until it stops
+            // finding new ones.
+            size_t known = 0;
+            for (int pass = 0; pass < 200; ++pass) {
+                ImGui::EndFrame();
+                ImGui::NewFrame();
+                widgets.draw(engine->widgets(), kScreenW, kScreenH);
+                ImGui::Render();
+                framedump::serveAtlas(ImGui::GetDrawData());
+                if (pass > 0 && framedump::textures().size() == known) break;
+                known = framedump::textures().size();
+            }
+            const bool ok = framedump::write(argv[i] + 8, ImGui::GetDrawData(), engine->widgets());
+            std::printf(ok ? "   frame written\n" : "   could not write the frame\n");
+            if (!ok) ++raised;
+            ImGui::NewFrame();
             continue;
         }
         // --drawn:NAME says whether a widget reaches the draw order, and if
@@ -842,8 +906,8 @@ int main(int argc, char** argv) {
             auto* engine = mgr.getLuaEngine();
             if (!engine) { std::printf("   no engine\n"); continue; }
             const auto& tree = engine->widgets();
-            const float sw = 1920.0f / tree.uiScale();
-            const float sh = 1080.0f / tree.uiScale();
+            const float sw = kScreenW / tree.uiScale();
+            const float sh = kScreenH / tree.uiScale();
             int found = 0, onscreen = 0;
             for (uint32_t id = 1; id < tree.size(); ++id) {
                 const auto* w = tree.get(id);

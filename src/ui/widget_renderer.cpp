@@ -143,7 +143,7 @@ VkDescriptorSet WidgetRenderer::texture(const std::string& path, bool add) {
     const std::string key = cacheKey(path, add);
     auto it = textures_.find(key);
     if (it != textures_.end()) return it->second;
-    if (!assets_ || !vkCtx_ || path.empty()) return kMissing;
+    if (!assets_ || (!vkCtx_ && !textureUpload_) || path.empty()) return kMissing;
 
     std::string resolved;
     auto data = readTextureFile(path, resolved);
@@ -171,8 +171,9 @@ VkDescriptorSet WidgetRenderer::texture(const std::string& path, bool add) {
             image.data[i + 3] = static_cast<uint8_t>((image.data[i + 3] * lum) / 255);
         }
     }
-    VkDescriptorSet set = vkCtx_->uploadImGuiTexture(image.data.data(),
-                                                     image.width, image.height);
+    VkDescriptorSet set =
+        vkCtx_ ? vkCtx_->uploadImGuiTexture(image.data.data(), image.width, image.height)
+               : textureUpload_(resolved, image.data.data(), image.width, image.height);
     textures_[key] = set;
     return set;
 }
@@ -2235,6 +2236,8 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
         vkCtx_->beginUploadBatch();
         for (const auto& p : wanted) texture(*p.first, p.second);
         vkCtx_->endUploadBatchSync();
+    } else if (textureUpload_) {
+        for (const auto& p : wanted) texture(*p.first, p.second);
     }
 
     // Interface units to pixels. The tree is laid out against a virtual screen

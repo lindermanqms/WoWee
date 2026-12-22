@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <string>
+#include <functional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -34,6 +35,12 @@ struct Widget;
 class WidgetRenderer {
 public:
     void initialize(pipeline::AssetManager* assets, rendering::VkContext* vkCtx);
+
+    /// Takes the place of the GPU upload when there is no Vulkan context, so a
+    /// headless run can draw. Given the path, RGBA8 pixels, width and height.
+    using TextureUpload =
+        std::function<VkDescriptorSet(const std::string&, const uint8_t*, int, int)>;
+    void setTextureUpload(TextureUpload upload) { textureUpload_ = std::move(upload); }
 
     /// Lay the tree out for this screen and draw it. Safe to call with no
     /// device or assets - it simply does nothing, which is what the headless
@@ -154,6 +161,7 @@ private:
 
     pipeline::AssetManager* assets_ = nullptr;
     rendering::VkContext* vkCtx_ = nullptr;
+    TextureUpload textureUpload_;
     std::unordered_map<std::string, VkDescriptorSet> textures_;
     /// The cached set for a path, or null when nothing is cached for it -
     /// which is different from a cached kMissing, and both callers care.
