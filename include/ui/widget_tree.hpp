@@ -89,6 +89,8 @@ struct Widget {
     std::vector<uint32_t> children;
     /// Declared protected="true", itself or through a template.
     bool isProtected = false;
+    /// Layers turned off by DisableDrawLayer, one bit each.
+    uint8_t disabledLayers = 0;
     std::string name;
     /// What CreateFrame was asked for - "Button", "StatusBar", "Texture".
     /// FrameXML branches on this constantly, and answering "Frame" for

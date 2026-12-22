@@ -1323,6 +1323,10 @@ void WidgetTree::collectDrawOrder() {
         if (w.kind == WidgetKind::FontString && w.text.empty()) continue;
         // A button shows one of its state textures, not all of them.
         if (!buttonArtVisible(w)) continue;
+        if (w.kind != WidgetKind::Frame) {
+            const Widget* owner = get(w.parent);
+            if (owner && (owner->disabledLayers >> static_cast<unsigned>(w.layer)) & 1u) continue;
+        }
         drawOrder_.push_back(&w);
     }
 

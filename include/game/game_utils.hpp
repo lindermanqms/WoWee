@@ -10,6 +10,7 @@ namespace wowee {
 namespace game {
 
 inline bool isActiveExpansion(const char* expansionId) {
+    if (!core::Application::exists()) return false;
     auto& app = core::Application::getInstance();
     auto* registry = app.getExpansionRegistry();
     if (!registry) return false;

@@ -1,4 +1,5 @@
 #include "addons/lua_engine.hpp"
+#include "addons/widget_gaps_lua.hpp"
 #include "addons/secure_cmd_options.hpp"
 #include "ui/link_hit.hpp"
 #include "ui/text_markup.hpp"
@@ -4641,6 +4642,15 @@ int lua_Frame_HasScript(lua_State* L) {
     lua_pushboolean(L, has);
     return 1;
 }
+int lua_Frame_SetDrawLayerEnabled(lua_State* L) {
+    if (auto* w = widgetOf(L, 1)) {
+        const auto bit = static_cast<uint8_t>(
+            1u << static_cast<unsigned>(wowee::ui::parseDrawLayer(luaL_optstring(L, 2, ""))));
+        if (lua_toboolean(L, 3)) w->disabledLayers &= static_cast<uint8_t>(~bit);
+        else w->disabledLayers |= bit;
+    }
+    return 0;
+}
 int lua_Frame_SetProtected(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) w->isProtected = true;
     return 0;
@@ -6447,6 +6457,7 @@ void LuaEngine::registerCoreAPI() {
         {"GetNumRegions",   lua_Frame_GetNumRegions},
         {"IsProtected",     lua_Frame_IsProtected},
         {"__SetProtected",  lua_Frame_SetProtected},
+        {"__SetDrawLayerEnabled", lua_Frame_SetDrawLayerEnabled},
         {"HasScript",       lua_Frame_HasScript},
         {"GetSize",         lua_Region_GetSize},
         {"CreateTexture",   lua_Frame_CreateTexture},
@@ -7840,7 +7851,10 @@ void LuaEngine::registerCoreAPI() {
     // CallbackHandler-1.0 - minimal implementation for Ace3-based addons
     bootstrap(
         "if LibStub then\n"
-        "  local CBH = LibStub:NewLibrary('CallbackHandler-1.0', 7)\n"
+        // Version 1, below every published one, so an addon that ships the real
+        // library replaces this. It passes self to plain functions, never calls
+        // OnUsed, and lets one handler's error stop the rest.
+        "  local CBH = LibStub:NewLibrary('CallbackHandler-1.0', 1)\n"
         "  if CBH then\n"
         "    CBH.mixins = { 'RegisterCallback', 'UnregisterCallback', 'UnregisterAllCallbacks', 'Fire' }\n"
         "    function CBH:New(target, regName, unregName, unregAllName, onUsed)\n"
@@ -8755,11 +8769,27 @@ void LuaEngine::registerCoreAPI() {
         "ShoppingTooltip1 = CreateFrame('Frame', 'ShoppingTooltip1')\n"
         "ShoppingTooltip2 = CreateFrame('Frame', 'ShoppingTooltip2')\n"
         // Error handling stubs (used by many addons)
-        // The one in place until an addon brings its own. Ace hands it whatever
-        // an addon raises, so one that said nothing hid every failure to start.
+        // Whichever handler is in place, the error is recorded first. Ace hands
+        // it whatever an addon raises, and FrameXML's own only shows a window
+        // when scriptErrors is on, so an addon that failed to start said nothing.
         "local _errorHandler = function(err) __WoweeReportError(err) return err end\n"
         "function geterrorhandler() return _errorHandler end\n"
-        "function seterrorhandler(fn) if type(fn)=='function' then _errorHandler=fn end end\n"
+        // Internal to Blizzard, and the first thing FrameXML's handler calls.
+        "function debuginfo() end\n"
+        "function seterrorhandler(fn)\n"
+        "  if type(fn) ~= 'function' then return end\n"
+        // Not again from inside itself: a handler that raises would be handed
+        // its own error until the stack ran out.
+        "  local busy = false\n"
+        "  _errorHandler = function(err)\n"
+        "    __WoweeReportError(err)\n"
+        "    if busy then return err end\n"
+        "    busy = true\n"
+        "    local _, result = pcall(fn, err)\n"
+        "    busy = false\n"
+        "    return result\n"
+        "  end\n"
+        "end\n"
         "function debugstack(start, count1, count2) return '' end\n"
         // A name is as valid as a function here, and FrameXML mostly passes a
         // name: UIDropDownMenu_Initialize does
@@ -9086,6 +9116,8 @@ void LuaEngine::registerCoreAPI() {
     );
 
     // Action bar constants and functions used by action bar addons
+    bootstrap(kWidgetGapsLua);
+
     bootstrap(
         "NUM_ACTIONBAR_BUTTONS = 12\n"
         "NUM_ACTIONBAR_PAGES = 6\n"

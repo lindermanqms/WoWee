@@ -1599,6 +1599,9 @@ static int lua_GetTalentTabInfo(lua_State* L) {
     if (!gh || tabIndex < 1) {
         return luaReturnNil(L);
     }
+    // The tabs come from the client's own files, so they answer before the server
+    // has said anything about points: an addon asks for its spec while loading.
+    gh->loadTalentDbc();
     if (wantsPetTalents(L, 3)) return luaReturnNil(L);
     const bool inspect = lua_toboolean(L, 2) != 0;
     uint8_t classId = talentClassId(gh, inspect);

@@ -126,6 +126,8 @@ public:
 
     // Singleton access
     static Application& getInstance() { return *instance; }
+    /// False in the headless tools and tests, which use game code without one.
+    static bool exists() { return instance != nullptr; }
 
 
 
