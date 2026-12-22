@@ -293,6 +293,13 @@ void AuthScreen::render(auth::AuthHandler& authHandler) {
                 }
             }
         }
+
+        // Inside the first-render block so that logging out, or a refused
+        // login, leaves the player on this screen instead of looping.
+        const char* autoLogin = std::getenv("WOWEE_AUTO_LOGIN");
+        if (autoLogin && std::string(autoLogin) == "1" && usingStoredHash) {
+            attemptAuth(authHandler);
+        }
     }
 
     drawBackdrop();
