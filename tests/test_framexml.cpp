@@ -462,10 +462,11 @@ TEST_CASE("Referenced files are reported rather than loaded", "[framexml][emit]"
     XmlNode root = parseOrFail(
         "<Ui><Script file=\"Foo.lua\"/><Include file=\"Bar.xml\"/></Ui>");
     const EmitResult r = emitFrameXml(root);
-    REQUIRE(r.scriptFiles.size() == 1);
-    REQUIRE(r.scriptFiles[0] == "Foo.lua");
-    REQUIRE(r.includeFiles.size() == 1);
-    REQUIRE(r.includeFiles[0] == "Bar.xml");
+    REQUIRE(r.files.size() == 2);
+    REQUIRE(r.files[0].name == "Foo.lua");
+    REQUIRE_FALSE(r.files[0].isInclude);
+    REQUIRE(r.files[1].name == "Bar.xml");
+    REQUIRE(r.files[1].isInclude);
 }
 
 TEST_CASE("Nested frames are parented to the frame containing them",

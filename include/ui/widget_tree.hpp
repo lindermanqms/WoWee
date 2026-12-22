@@ -87,6 +87,8 @@ struct Widget {
     WidgetKind kind = WidgetKind::Frame;
     uint32_t parent = 0;
     std::vector<uint32_t> children;
+    /// Declared protected="true", itself or through a template.
+    bool isProtected = false;
     std::string name;
     /// What CreateFrame was asked for - "Button", "StatusBar", "Texture".
     /// FrameXML branches on this constantly, and answering "Frame" for
@@ -1084,6 +1086,8 @@ public:
     /// anything - not a guess. The next full pass overwrites both values as it
     /// always did.
     void noteScreenSize(float pixelW, float pixelH);
+    [[nodiscard]] float screenPixelW() const { return lastPixelW_; }
+    [[nodiscard]] float screenPixelH() const { return lastPixelH_; }
 
 private:
 

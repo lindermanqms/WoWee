@@ -17,6 +17,8 @@ struct TocFile {
     [[nodiscard]] std::string getTitle() const;
     [[nodiscard]] bool isLoadOnDemand() const;
     [[nodiscard]] std::vector<std::string> getSavedVariables() const;
+    /// Every addon this one names, required or optional.
+    [[nodiscard]] std::vector<std::string> getDependencies() const;
     [[nodiscard]] std::vector<std::string> getSavedVariablesPerCharacter() const;
 };
 

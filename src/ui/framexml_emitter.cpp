@@ -1209,6 +1209,7 @@ struct Emitter {
         if (const std::string* sc = node.attr("scale")) {
             line(var + ":SetScale(" + *sc + ")");
         }
+        if (node.attrBool("protected")) line(var + ":__SetProtected()");
         if (node.attr("toplevel")) {
             line(var + ":SetToplevel(" +
                  (node.attrBool("toplevel") ? "true" : "false") + ")");
@@ -1682,10 +1683,10 @@ EmitResult emitFrameXml(const XmlNode& rootIn) {
     }
     for (const XmlNode& node : root.children) {
         if (node.name == "Script") {
-            if (const std::string* file = node.attr("file")) e.result.scriptFiles.push_back(*file);
+            if (const std::string* file = node.attr("file")) e.result.files.push_back({*file, false});
             else if (!node.text.empty()) e.result.lua += node.text + "\n";
         } else if (node.name == "Include") {
-            if (const std::string* file = node.attr("file")) e.result.includeFiles.push_back(*file);
+            if (const std::string* file = node.attr("file")) e.result.files.push_back({*file, true});
         } else if (node.name == "Font") {
             e.emitFont(node);
         } else if (isFrameElement(node.name)) {

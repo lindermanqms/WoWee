@@ -39,6 +39,15 @@ public:
     void shutdown();
 
     bool executeFile(const std::string& path);
+
+    /// Names the addon whose files run next. Each of them is then handed the
+    /// addon's name and a table private to it, which is what `...` holds at the
+    /// top of an addon file. Empty for none. Returns the previous name, so a
+    /// load nested inside another can put it back.
+    std::string setCurrentAddon(std::string name) {
+        currentAddon_.swap(name);
+        return name;
+    }
     bool executeString(const std::string& code);
 
     /// Run a Lua expression and answer whether it came out true.
@@ -52,6 +61,7 @@ public:
     /// Lets a caller loading many files report them together rather than
     /// leaving the reasons scattered through the log.
     [[nodiscard]] const std::string& lastError() const { return lastError_; }
+    std::string currentAddon_;
 
     void setGameHandler(game::GameHandler* handler);
     void setLuaServices(const LuaServices& services);

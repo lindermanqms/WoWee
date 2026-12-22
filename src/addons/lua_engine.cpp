@@ -357,9 +357,24 @@ namespace {
 uint32_t widgetIdOf(lua_State* L, int index) {
     if (!lua_istable(L, index)) return 0;
     lua_getfield(L, index, "__wid");
-    const uint32_t id = static_cast<uint32_t>(lua_tointeger(L, -1));
+    uint32_t id = static_cast<uint32_t>(lua_tointeger(L, -1));
     lua_pop(L, 1);
+    if (id == 0) {
+        // A stand-in that carries only the object's userdata, which is how
+        // RestrictedFrames builds the handles secure snippets work on.
+        lua_rawgeti(L, index, 0);
+        if (lua_isuserdata(L, -1) && lua_objlen(L, -1) == sizeof(uint32_t))
+            id = *static_cast<const uint32_t*>(lua_touserdata(L, -1));
+        lua_pop(L, 1);
+    }
     return id;
+}
+
+/// Give the object table on top of the stack its [0] userdata, as every widget
+/// has in the client. FrameXML tells a frame from a plain table by it.
+void setWidgetUserdata(lua_State* L, uint32_t id) {
+    *static_cast<uint32_t*>(lua_newuserdata(L, sizeof(uint32_t))) = id;
+    lua_rawseti(L, -2, 0);
 }
 
 wowee::ui::Widget* widgetOf(lua_State* L, int index) {
@@ -932,6 +947,13 @@ int lua_Region_GetHeight(lua_State* L) {
     }
     lua_pushnumber(L, w ? (w->rectH > 0.0f ? w->rectH / es : w->height) : 0.0);
     return 1;
+}
+
+int lua_Region_GetSize(lua_State* L) {
+    lua_settop(L, 1);
+    lua_Region_GetWidth(L);
+    lua_Region_GetHeight(L);
+    return 2;
 }
 // The four edges, in the same coordinates the tree lays out in: origin at the
 // bottom-left, y growing upward, interface units rather than pixels.
@@ -4183,6 +4205,7 @@ void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
     set("SetWidth", lua_Region_SetWidth);
     set("SetHeight", lua_Region_SetHeight);
     set("GetWidth", lua_Region_GetWidth);
+    set("GetSize", lua_Region_GetSize);
     set("GetTextWidth", lua_Region_GetTextWidth);
     set("GetStringWidth", lua_Region_GetTextWidth);
     set("GetTextHeight", lua_Region_GetTextHeight);
@@ -4270,16 +4293,34 @@ void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
     // Built once and shared. This used to compile a fresh chunk for every
     // region created, which over a FrameXML load is thousands of compiles of
     // the same three lines.
-    lua_getfield(L, LUA_REGISTRYINDEX, "wowee_region_mt");
+    //
+    // One per kind, with a table for __index holding that kind's methods:
+    // addons add their own through getmetatable(texture).__index, and call the
+    // originals through it, exactly as they do with a frame's.
+    const char* kindKey = isTexture ? "wowee_texture_mt"
+                        : isFontString ? "wowee_fontstring_mt" : "wowee_region_mt";
+    lua_getfield(L, LUA_REGISTRYINDEX, kindKey);
     if (!lua_istable(L, -1)) {
         lua_pop(L, 1);
         luaL_dostring(L,
             "local known = __WoweeWidgetMethods or {} "
-            "return { __index = function(_, k) "
+            "return { __index = setmetatable({}, { __index = function(_, k) "
             "  if type(k)=='string' and known[k] then return function() end end "
-            "end }");
+            "end }) }");
+        lua_getfield(L, -1, "__index");
+        lua_pushnil(L);
+        while (lua_next(L, -4) != 0) {
+            if (lua_isfunction(L, -1)) {
+                lua_pushvalue(L, -2);
+                lua_insert(L, -2);
+                lua_rawset(L, -4);
+            } else {
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
         lua_pushvalue(L, -1);
-        lua_setfield(L, LUA_REGISTRYINDEX, "wowee_region_mt");
+        lua_setfield(L, LUA_REGISTRYINDEX, kindKey);
     }
     lua_setmetatable(L, -2);
 }
@@ -4467,29 +4508,34 @@ int lua_GetMouseFocus(lua_State* L) {
     return 1;
 }
 
-/// frame:GetChildren() - every child frame, as a list of return values.
-///
-/// The count is the payload here, not any one value: FrameXML spreads it
-/// straight into a vararg call, so answering nothing is not a wrong answer but
-/// an empty one. The call happens, the callee's `...` is empty, and its work
-/// silently does not occur - the same shape that once left every chat window
-/// registered for no message at all.
-///
-/// `ApplyUnitButtonConfiguration(frame:GetChildren())` is the live case: it is
-/// how the secure templates recurse into a unit button's nested frames, so
-/// with nothing returned the top level was configured and everything under it
-/// was not.
-///
-/// Frames only. Textures and font strings are a frame's *regions* in WoW and
-/// come back from GetRegions, which nothing here calls.
-int lua_Frame_GetChildren(lua_State* L) {
+/// Regions by widget id, apart from __WoweeFramesByWid: that one is what input
+/// dispatch looks frames up in.
+constexpr const char* kRegionsByWid = "wowee_regions_by_wid";
+
+/// Remember the region table on top of the stack against its widget id.
+void rememberRegion(lua_State* L, uint32_t id) {
+    lua_getfield(L, LUA_REGISTRYINDEX, kRegionsByWid);
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, kRegionsByWid);
+    }
+    lua_pushvalue(L, -2);
+    lua_rawseti(L, -2, static_cast<int>(id));
+    lua_pop(L, 1);
+}
+
+/// Push the Lua objects of a frame's children, frames or regions; returns how
+/// many. With `count` only the number is wanted and nothing is pushed.
+int pushOffspring(lua_State* L, bool frames, bool count) {
     auto* tree = wowee::addons::getWidgetTree(L);
     const uint32_t id = widgetIdOf(L, 1);
-    if (!tree || id == 0) return 0;
-    const auto* w = tree->get(id);
+    const auto* w = tree && id ? tree->get(id) : nullptr;
     if (!w) return 0;
 
-    lua_getglobal(L, "__WoweeFramesByWid");
+    if (frames) lua_getglobal(L, "__WoweeFramesByWid");
+    else lua_getfield(L, LUA_REGISTRYINDEX, kRegionsByWid);
     if (!lua_istable(L, -1)) { lua_pop(L, 1); return 0; }
     const int registry = lua_gettop(L);
 
@@ -4504,23 +4550,100 @@ int lua_Frame_GetChildren(lua_State* L) {
         return 0;
     }
 
-    int pushed = 0;
+    int found = 0;
     for (const uint32_t childId : w->children) {
         const auto* child = tree->get(childId);
-        if (!child || child->kind != wowee::ui::WidgetKind::Frame) continue;
-        lua_pushinteger(L, static_cast<lua_Integer>(childId));
-        lua_rawget(L, registry);
-        if (lua_istable(L, -1)) {
-            ++pushed;
-        } else {
-            // A widget with no Lua table behind it is not a child anyone can
-            // be handed; dropping it keeps the list free of nils, which a
-            // vararg callee would count as children.
-            lua_pop(L, 1);
-        }
+        if (!child || (child->kind == wowee::ui::WidgetKind::Frame) != frames) continue;
+        lua_rawgeti(L, registry, static_cast<int>(childId));
+        // A widget with no Lua table behind it is not a child anyone can be
+        // handed; dropping it keeps the list free of nils, which a vararg
+        // callee would count as children.
+        const bool usable = lua_istable(L, -1);
+        if (usable) ++found;
+        if (!usable || count) lua_pop(L, 1);
     }
-    lua_remove(L, registry);    // drop the registry, keep the children above it
-    return pushed;
+    lua_remove(L, registry);    // drop the registry, keep the objects above it
+    return found;
+}
+
+/// frame:GetChildren() -> every child frame, which is how the secure templates
+/// recurse into a unit button's nested frames. Textures and font strings are a
+/// frame's *regions* and come back from GetRegions.
+int lua_Frame_GetChildren(lua_State* L) { return pushOffspring(L, true, false); }
+int lua_Frame_GetRegions(lua_State* L) { return pushOffspring(L, false, false); }
+int lua_Frame_GetNumChildren(lua_State* L) {
+    lua_pushinteger(L, pushOffspring(L, true, true));
+    return 1;
+}
+int lua_Frame_GetNumRegions(lua_State* L) {
+    lua_pushinteger(L, pushOffspring(L, false, true));
+    return 1;
+}
+
+/// EnumerateFrames([frame]) -> the frame created after that one, or the first.
+int lua_EnumerateFrames(lua_State* L) {
+    auto* tree = wowee::addons::getWidgetTree(L);
+    if (!tree) return 0;
+    lua_getglobal(L, "__WoweeFramesByWid");
+    if (!lua_istable(L, -1)) return 0;
+    const int registry = lua_gettop(L);
+    for (uint32_t id = widgetIdOf(L, 1) + 1; id < tree->size(); ++id) {
+        lua_rawgeti(L, registry, static_cast<int>(id));
+        if (lua_istable(L, -1)) return 1;
+        lua_pop(L, 1);
+    }
+    return 0;
+}
+
+/// frame:IsProtected() -> protected, explicitly protected. Only what a frame
+/// declares: protection does not spread to the parents of a protected frame.
+int lua_Frame_IsProtected(lua_State* L) {
+    const auto* w = widgetOf(L, 1);
+    if (!w || !w->isProtected) return 0;
+    lua_pushboolean(L, 1);
+    lua_pushboolean(L, 1);
+    return 2;
+}
+int lua_wowee_reportError(lua_State* L) {
+    lua_settop(L, 1);
+    const char* err = lua_tostring(L, 1);
+    const std::string msg = std::string("caught by an addon: ") + (err ? err : "?");
+    LOG_ERROR("LuaEngine: ", msg);
+    if (auto* e = engineFrom(L)) e->noteLuaError(msg);
+    return 0;
+}
+
+/// frame:HasScript(name) -> whether this kind of frame has that handler.
+int lua_Frame_HasScript(lua_State* L) {
+    const auto* w = widgetOf(L, 1);
+    const std::string script = luaL_checkstring(L, 2);
+    const std::string type = w ? w->objectType : std::string();
+    static const std::map<std::string, std::vector<std::string>> kOnlyOn = {
+        {"OnClick", {"Button", "CheckButton"}},
+        {"PreClick", {"Button", "CheckButton"}},
+        {"PostClick", {"Button", "CheckButton"}},
+        {"OnDoubleClick", {"Button", "CheckButton"}},
+        {"OnValueChanged", {"Slider", "StatusBar"}},
+        {"OnMinMaxChanged", {"Slider", "StatusBar"}},
+        {"OnTextChanged", {"EditBox"}},
+        {"OnEnterPressed", {"EditBox"}},
+        {"OnEscapePressed", {"EditBox"}},
+        {"OnEditFocusGained", {"EditBox"}},
+        {"OnEditFocusLost", {"EditBox"}},
+        {"OnTooltipSetItem", {"GameTooltip"}},
+        {"OnTooltipSetSpell", {"GameTooltip"}},
+        {"OnTooltipSetUnit", {"GameTooltip"}},
+        {"OnTooltipCleared", {"GameTooltip"}},
+    };
+    bool has = script.compare(0, 2, "On") == 0;
+    if (const auto it = kOnlyOn.find(script); it != kOnlyOn.end())
+        has = std::find(it->second.begin(), it->second.end(), type) != it->second.end();
+    lua_pushboolean(L, has);
+    return 1;
+}
+int lua_Frame_SetProtected(lua_State* L) {
+    if (auto* w = widgetOf(L, 1)) w->isProtected = true;
+    return 0;
 }
 
 int lua_Frame_EnableKeyboard(lua_State* L) {
@@ -4652,6 +4775,19 @@ int lua_Frame_SetBackdropBorderColor(lua_State* L) {
         w->borderColor[3] = static_cast<float>(luaL_optnumber(L, 5, 1.0));
     }
     return 0;
+}
+
+int pushColour(lua_State* L, const float (&c)[4]) {
+    for (const float v : c) lua_pushnumber(L, v);
+    return 4;
+}
+int lua_Frame_GetBackdropColor(lua_State* L) {
+    const auto* w = widgetOf(L, 1);
+    return w ? pushColour(L, w->backdropColor) : 0;
+}
+int lua_Frame_GetBackdropBorderColor(lua_State* L) {
+    const auto* w = widgetOf(L, 1);
+    return w ? pushColour(L, w->borderColor) : 0;
 }
 
 int lua_StatusBar_SetMinMaxValues(lua_State* L) {
@@ -5248,6 +5384,8 @@ static int lua_Frame_CreateTexture(lua_State* L) {
         }
         lua_pushinteger(L, static_cast<lua_Integer>(id));
         lua_setfield(L, -2, "__wid");
+        setWidgetUserdata(L, id);
+        rememberRegion(L, id);
     }
     // A region's parent, which is the frame it was created on.
     //
@@ -5283,6 +5421,8 @@ static int lua_Frame_CreateFontString(lua_State* L) {
         }
         lua_pushinteger(L, static_cast<lua_Integer>(id));
         lua_setfield(L, -2, "__wid");
+        setWidgetUserdata(L, id);
+        rememberRegion(L, id);
     }
     // A region's parent, which is the frame it was created on.
     //
@@ -5523,6 +5663,7 @@ static int lua_CreateFrame(lua_State* L) {
         }
         lua_pushinteger(L, static_cast<lua_Integer>(id));
         lua_setfield(L, -2, "__wid");
+        setWidgetUserdata(L, id);
 
         // Remember the table against its widget id so input dispatch can get
         // back from a hit to the frame whose scripts must run.
@@ -5762,7 +5903,7 @@ bool LuaEngine::initialize() {
     // Blizzard's own RestrictedFrames builds secure frame handles. Removing it
     // cost us SecureHandlerTemplates and everything inheriting from it.
     const char* unsafeGlobals[] = {
-        "dofile", "loadfile", "load", "collectgarbage", nullptr
+        "dofile", "loadfile", "load", nullptr
     };
     for (const char** g = unsafeGlobals; *g; ++g) {
         lua_pushnil(L_);
@@ -6244,6 +6385,8 @@ void LuaEngine::registerCoreAPI() {
         {"SetBackdrop",           lua_Frame_SetBackdrop},
         {"SetBackdropColor",      lua_Frame_SetBackdropColor},
         {"SetBackdropBorderColor",lua_Frame_SetBackdropBorderColor},
+        {"GetBackdropColor", lua_Frame_GetBackdropColor},
+        {"GetBackdropBorderColor", lua_Frame_GetBackdropBorderColor},
         {"SetMinMaxValues",       lua_StatusBar_SetMinMaxValues},
         {"GetMinMaxValues",       lua_StatusBar_GetMinMaxValues},
         {"SetValue",              lua_StatusBar_SetValue},
@@ -6299,6 +6442,13 @@ void LuaEngine::registerCoreAPI() {
         {"SetParent",       lua_Region_SetParent},
         {"GetParent",       lua_Region_GetParent},
         {"GetChildren",     lua_Frame_GetChildren},
+        {"GetNumChildren",  lua_Frame_GetNumChildren},
+        {"GetRegions",      lua_Frame_GetRegions},
+        {"GetNumRegions",   lua_Frame_GetNumRegions},
+        {"IsProtected",     lua_Frame_IsProtected},
+        {"__SetProtected",  lua_Frame_SetProtected},
+        {"HasScript",       lua_Frame_HasScript},
+        {"GetSize",         lua_Region_GetSize},
         {"CreateTexture",   lua_Frame_CreateTexture},
         {"CreateFontString", lua_Frame_CreateFontString},
         {nullptr, nullptr}
@@ -6438,6 +6588,7 @@ void LuaEngine::registerCoreAPI() {
         // nothing and stayed on screen forever.
         "function animMeta:SetScript(k, f) self[k] = f end\n"
         "function animMeta:GetScript(k) return self[k] end\n"
+        "function animMeta:GetParent() return self.group end\n"
         "function animMeta:GetRegionParent() return self.group and self.group.parent end\n"
         "function animMeta:SetOrder(o) self.order = o or 1 end\n"
         "function animMeta:GetOrder() return self.order or 1 end\n"
@@ -6447,6 +6598,8 @@ void LuaEngine::registerCoreAPI() {
         "function animMeta:SetSmoothing(s) self.smoothing = s end\n"
         "function animMeta:SetScale(x, y) self.scaleX, self.scaleY = x, y end\n"
         "function animMeta:SetDegrees(d) self.degrees = d end\n"
+        "function animMeta:SetOrigin(p, x, y) self.origin = {p, x, y} end\n"
+        "function animMeta:GetOrigin() if self.origin then return unpack(self.origin) end return 'CENTER', 0, 0 end\n"
         "function animMeta:GetProgress() return self.progress or 0 end\n"
         // The same progress with the animation's own easing applied, which is
         // what anything driving a value off an animation actually wants.
@@ -6943,7 +7096,7 @@ void LuaEngine::registerCoreAPI() {
     // anything else is data and answers nil, which is what it would be.
     bootstrap(
         "__WoweeWidgetMethods = {\n"
-        "AddDoubleLine=1,AddHistoryLine=1,AddLine=1,AddMessage=1,AddTexture=1,\n"
+        "AddDoubleLine=1,AddFontStrings=1,AddHistoryLine=1,AddLine=1,AddMessage=1,AddTexture=1,\n"
         "AddToAutoHide=1,AllowAttributeChanges=1,Animate=1,\n"
         "CallMethod=1,CanSaveTabardNow=1,ChildUpdate=1,Clear=1,ClearAllPoints=1,\n"
         "ClearBinding=1,ClearBindings=1,ClearFocus=1,ClearHistory=1,ClearLines=1,\n"
@@ -7214,6 +7367,8 @@ void LuaEngine::registerCoreAPI() {
     // widget id -> frame table, so a hit test can find the scripts to run.
     lua_newtable(L_);
     lua_setglobal(L_, "__WoweeFramesByWid");
+    lua_register(L_, "EnumerateFrames", lua_EnumerateFrames);
+    lua_register(L_, "__WoweeReportError", lua_wowee_reportError);
 
     // Reached from EnableMouseWheel, which is written in Lua on the metatable
     // so it applies to every frame without another entry in the method list.
@@ -8600,7 +8755,9 @@ void LuaEngine::registerCoreAPI() {
         "ShoppingTooltip1 = CreateFrame('Frame', 'ShoppingTooltip1')\n"
         "ShoppingTooltip2 = CreateFrame('Frame', 'ShoppingTooltip2')\n"
         // Error handling stubs (used by many addons)
-        "local _errorHandler = function(err) return err end\n"
+        // The one in place until an addon brings its own. Ace hands it whatever
+        // an addon raises, so one that said nothing hid every failure to start.
+        "local _errorHandler = function(err) __WoweeReportError(err) return err end\n"
         "function geterrorhandler() return _errorHandler end\n"
         "function seterrorhandler(fn) if type(fn)=='function' then _errorHandler=fn end end\n"
         "function debugstack(start, count1, count2) return '' end\n"
@@ -8673,7 +8830,9 @@ void LuaEngine::registerCoreAPI() {
         // Misc compatibility stubs
         // GetScreenWidth, GetScreenHeight, GetNumLootItems are now C functions
         // GetFramerate is now a C function
-        "function IsLoggedIn() return true end\n"
+        // False while addon files run, true from PLAYER_LOGIN on: Ace enables an
+        // addon on the spot when it hears yes, before the rest of it has loaded.
+        "function IsLoggedIn() return __WoweeLoggedIn end\n"
         "function StaticPopup_Show() end\n"
         "function StaticPopup_Hide() end\n"
         // UI Panel management - Show/Hide standard WoW panels
@@ -9042,6 +9201,8 @@ void LuaEngine::registerCoreAPI() {
         "strjoin = function(delim, ...)\n"
         "    return table.concat({...}, delim)\n"
         "end\n"
+        // The client keeps these on the string table too.
+        "string.join, string.split, string.trim = strjoin, strsplit, strtrim\n"
         // Math utilities
         "function Clamp(val, lo, hi) return math.min(math.max(val, lo), hi) end\n"
         "function Round(val) return math.floor(val + 0.5) end\n"
@@ -9274,6 +9435,10 @@ void LuaEngine::fireEvent(const std::string& eventName,
     if (eventName == game::classic_combat::kLineEvent) {
         fireClassicCombatLine(args);
         return;
+    }
+    if (L_ && eventName == "PLAYER_LOGIN") {
+        lua_pushboolean(L_, 1);
+        lua_setglobal(L_, "__WoweeLoggedIn");
     }
 
     // The trade skill list may change shape now, and only now. It is held still
@@ -9583,6 +9748,22 @@ void LuaEngine::callFrameScriptColor(uint32_t wid, const char* script,
     finishFrameScript(wid, script, handlerIdx, 4);
 }
 
+/// Whether the code reading a missing global is a file of a third-party addon.
+/// Called from _G's __index handler, so the reader is two levels up.
+static int lua_wowee_callerIsAddon(lua_State* L) {
+    lua_Debug ar;
+    bool addon = false;
+    if (lua_getstack(L, 2, &ar) && lua_getinfo(L, "S", &ar)) {
+        std::string source = ar.source;
+        std::transform(source.begin(), source.end(), source.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const size_t at = source[0] == '@' ? source.rfind("/addons/") : std::string::npos;
+        addon = at != std::string::npos && source.compare(at + 8, 9, "blizzard_") != 0;
+    }
+    lua_pushboolean(L, addon);
+    return 1;
+}
+
 void LuaEngine::installMissingApiFallback() {
     // Off unless asked for. With it on, every unknown global answers, so code
     // that checks whether a function exists before using it - which addons do
@@ -9679,6 +9860,7 @@ void LuaEngine::installMissingApiFallback() {
     // where a number or a string was wanted turns a missing value into a
     // confusing type error further away. Those stay nil. UpperCamelCase is a
     // function, and gets one that does nothing.
+    lua_register(L_, "__WoweeCallerIsAddon", lua_wowee_callerIsAddon);
     bootstrap(
         // Callable, and every field of it is a method answering nil.
         //
@@ -9729,6 +9911,10 @@ void LuaEngine::installMissingApiFallback() {
         // defines itself. Being wrong here costs a no-op for one API name,
         // which is where this started.
         "  if string.find(k, '%d') then return nil end\n"
+        // Nor for an addon that is not Blizzard's. Those ask whether a library
+        // or another addon is there by naming it - `if ChatThrottleLib then` -
+        // and a stand-in answers yes for everything that is not installed.
+        "  if __WoweeCallerIsAddon() then return nil end\n"
         // An addon's namespace table, which is absent because the addon is not
         // loaded - and FrameXML feature-detects exactly these:
         // `if ( not Blizzard_CombatLog_Filters )`. Answering makes the guard
@@ -12240,7 +12426,10 @@ int luaTracebackHandler(lua_State* L) {
 
 /// Loads and runs a chunk with the traceback handler in place. Returns the
 /// same non-zero-on-error convention as luaL_dostring.
-int runChunk(lua_State* L, const char* chunk, size_t len, const char* name) {
+/// With an addon named, the chunk receives that name and the addon's private
+/// table as its arguments; every file of one addon gets the same table.
+int runChunk(lua_State* L, const char* chunk, size_t len, const char* name,
+             const std::string& addon = {}) {
     const int base = lua_gettop(L);
     lua_pushcfunction(L, luaTracebackHandler);
     if (luaL_loadbuffer(L, chunk, len, name) != 0) {
@@ -12249,7 +12438,20 @@ int runChunk(lua_State* L, const char* chunk, size_t len, const char* name) {
         lua_remove(L, base + 1);
         return 1;
     }
-    const int rc = lua_pcall(L, 0, 0, base + 1);
+    int args = 0;
+    if (!addon.empty()) {
+        lua_pushlstring(L, addon.data(), addon.size());
+        const std::string key = "wowee.addon." + addon;
+        lua_getfield(L, LUA_REGISTRYINDEX, key.c_str());
+        if (!lua_istable(L, -1)) {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            lua_pushvalue(L, -1);
+            lua_setfield(L, LUA_REGISTRYINDEX, key.c_str());
+        }
+        args = 2;
+    }
+    const int rc = lua_pcall(L, args, 0, base + 1);
     lua_remove(L, base + 1);
     return rc;
 }
@@ -12356,7 +12558,7 @@ bool LuaEngine::executeFile(const std::string& path) {
         source.erase(0, 3);
     }
     const std::string chunkName = "@" + path;
-    int err = runChunk(L_, source.c_str(), source.size(), chunkName.c_str());
+    int err = runChunk(L_, source.c_str(), source.size(), chunkName.c_str(), currentAddon_);
     if (err != 0) {
         const char* errMsg = lua_tostring(L_, -1);
         std::string msg = errMsg ? errMsg : "(unknown error)";

@@ -26,8 +26,11 @@ struct EmitResult {
     /// Files named by <Script file="..."/> and <Include file="..."/>, in the
     /// order they appeared. The caller loads them; resolving paths is its job,
     /// not the emitter's.
-    std::vector<std::string> scriptFiles;
-    std::vector<std::string> includeFiles;
+    struct FileRef {
+        std::string name;
+        bool isInclude = false;
+    };
+    std::vector<FileRef> files;
     std::vector<std::string> warnings;
 };
 

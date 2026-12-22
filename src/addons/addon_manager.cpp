@@ -329,6 +329,8 @@ std::vector<std::string> AddonManager::deferredAddonGlobals() const {
     return names;
 }
 
+namespace { std::string lowered(std::string v); }
+
 void AddonManager::loadAllAddons() {
     // The original interface, when asked for. Before any addon, because addons
     // are written against a world where FrameXML has already defined its frames
@@ -446,6 +448,16 @@ void AddonManager::loadAllAddons() {
             LOG_INFO("AddonManager: skipping disabled addon: ", addon.addonName);
             skipped++;
             continue;
+        }
+        // A load-on-demand addon named as a dependency is loaded for the addon
+        // that names it: ElvUI lists Blizzard_DebugTools and uses its frames.
+        for (const std::string& wanted : addon.getDependencies()) {
+            std::string reason;
+            const auto isWanted = [&](const TocFile& a) { return lowered(a.addonName) == lowered(wanted); };
+            if (std::any_of(lodAddons_.begin(), lodAddons_.end(), isWanted) &&
+                !loadAddOnByName(wanted, reason)) {
+                LOG_WARNING("AddonManager: ", addon.addonName, " asked for ", wanted, ": ", reason);
+            }
         }
         if (loadAddon(addon)) loaded++;
         else failed++;
@@ -1487,9 +1499,11 @@ bool AddonManager::loadXmlFile(const std::string& path, int depth) {
         return dir / name;
     };
 
-    // Order matters and is not the order the emitter reports things in. Includes
-    // carry the templates a file inherits from, and scripts define the functions
-    // its handlers name, so both have to be in place before any frame is built.
+    // Files run in the order the document names them, as the real client runs
+    // them: an addon's load file lists the script that defines a module and then
+    // includes the files that extend it. Includes carry the templates a file
+    // inherits from, and scripts define the functions its handlers name, so all
+    // of them have to be in place before any frame is built.
     // A file is only as loadable as what it pulls in, so the reason kept here is
     // the first real one - the include or script that actually broke - rather
     // than the name of whichever file happened to reference it.
@@ -1507,19 +1521,7 @@ bool AddonManager::loadXmlFile(const std::string& path, int depth) {
                (name.compare(name.size() - 4, 4, ".lua") == 0 ||
                 name.compare(name.size() - 4, 4, ".LUA") == 0);
     };
-    for (const auto& inc : emitted.includeFiles) {
-        const bool loaded = isLua(inc)
-            ? luaEngine_.executeFile(sibling(inc).string())
-            : loadXmlFile(sibling(inc).string(), depth + 1);
-        if (!loaded) {
-            if (ok) {
-                lastXmlError_ = "include " + inc + ": " +
-                                (isLua(inc) ? luaEngine_.lastError() : lastXmlError_);
-            }
-            ok = false;
-        }
-    }
-    for (const auto& script : emitted.scriptFiles) {
+    for (const auto& [script, isInclude] : emitted.files) {
         // A file the manifest names and the package does not ship is not a
         // failure. Addons carry these routinely - Bagnon's config lists seven
         // localisations and ships five, and a widget it no longer has - and
@@ -1530,7 +1532,7 @@ bool AddonManager::loadXmlFile(const std::string& path, int depth) {
         //
         // Said once, and quietly, because a file that is missing when it
         // should be there is still worth knowing.
-        if (!fs::exists(sibling(script))) {
+        if (!isInclude && !fs::exists(sibling(script))) {
             LOG_WARNING("AddonManager: ", path, " names ", script,
                         ", which this addon does not ship - skipped");
             continue;
@@ -1541,7 +1543,7 @@ bool AddonManager::loadXmlFile(const std::string& path, int depth) {
             : loadXmlFile(sibling(script).string(), depth + 1);
         if (!loaded) {
             if (ok) {
-                lastXmlError_ = "script " + script + ": " +
+                lastXmlError_ = (isInclude ? "include " : "script ") + script + ": " +
                                 (isLua(script) ? luaEngine_.lastError() : lastXmlError_);
             }
             LOG_ERROR("AddonManager: ", path, " referenced ", script, " which failed");
@@ -1588,6 +1590,7 @@ bool AddonManager::loadAddon(const TocFile& addon) {
     }
 
     bool success = true;
+    const std::string outerAddon = luaEngine_.setCurrentAddon(addon.addonName);
     for (const auto& filename : addon.files) {
         std::string lower = filename;
         for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1611,15 +1614,15 @@ bool AddonManager::loadAddon(const TocFile& addon) {
             if (!loadXmlFile(fullPath, 0)) success = false;
         }
     }
+    luaEngine_.setCurrentAddon(outerAddon);
 
-    // Fire ADDON_LOADED event after all addon files are executed
-    // This is the standard WoW pattern for addon initialization
-    if (success) {
-        if (addon.addonName == "Blizzard_BindingUI" && !luaEngine_.executeString(kBindingDeviceEditor)) {
-            LOG_WARNING("Binding device selector did not install: ", luaEngine_.lastError());
-        }
-        luaEngine_.fireEvent("ADDON_LOADED", {addon.addonName});
+    // Fired whether or not every file ran, as the real client does: one bad
+    // file costs that file, and the rest of the addon still initialises.
+    if (success && addon.addonName == "Blizzard_BindingUI" &&
+        !luaEngine_.executeString(kBindingDeviceEditor)) {
+        LOG_WARNING("Binding device selector did not install: ", luaEngine_.lastError());
     }
+    luaEngine_.fireEvent("ADDON_LOADED", {addon.addonName});
     return success;
 }
 

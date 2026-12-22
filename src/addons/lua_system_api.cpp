@@ -762,7 +762,13 @@ static void pushCvarDefault(lua_State* L, const std::string& n) {
     else if (n == "sound_outputquality") lua_pushstring(L, "2");
     else if (n == "uiscale") lua_pushstring(L, "1");
     else if (n == "useuiscale") lua_pushstring(L, "1");
-    else if (n == "screenwidth" || n == "gxresolution") {
+    else if (n == "gxresolution" || n == "gxwindowedresolution") {
+        // "3440x1440": addons take both numbers out of it to size a pixel.
+        const auto* tree = getWidgetTree(L);
+        const bool known = tree && tree->screenPixelH() > 0.0f;
+        lua_pushstring(L, (std::to_string(known ? static_cast<int>(tree->screenPixelW()) : 1920) + "x" +
+                           std::to_string(known ? static_cast<int>(tree->screenPixelH()) : 1080)).c_str());
+    } else if (n == "screenwidth") {
         auto* svc = getLuaServices(L);
         auto* win = svc ? svc->window : nullptr;
         lua_pushstring(L, std::to_string(win ? win->getWidth() : 1920).c_str());

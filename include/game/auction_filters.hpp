@@ -79,20 +79,46 @@ inline constexpr AuctionClassFilter kAuctionClasses[] = {
 };
 inline constexpr int kNumAuctionClasses = 13;
 
+// In the client's order and wording: addons index the list by position and
+// match the names against GetItemInfo.
 inline constexpr AuctionSubFilter kAuctionWeaponSubs[] = {
-    {.label = "All", .subId = kAuctionAny}, {.label = "Axe (1H)", .subId = 0}, {.label = "Axe (2H)", .subId = 1}, {.label = "Bow", .subId = 2},
-    {.label = "Gun", .subId = 3}, {.label = "Mace (1H)", .subId = 4}, {.label = "Mace (2H)", .subId = 5}, {.label = "Polearm", .subId = 6},
-    {.label = "Sword (1H)", .subId = 7}, {.label = "Sword (2H)", .subId = 8}, {.label = "Staff", .subId = 10},
-    {.label = "Fist Weapon", .subId = 13}, {.label = "Dagger", .subId = 15}, {.label = "Thrown", .subId = 16},
-    {.label = "Crossbow", .subId = 18}, {.label = "Wand", .subId = 19},
+    {.label = "All", .subId = kAuctionAny},
+    {.label = "One-Handed Axes", .subId = 0},
+    {.label = "Two-Handed Axes", .subId = 1},
+    {.label = "Bows", .subId = 2},
+    {.label = "Guns", .subId = 3},
+    {.label = "One-Handed Maces", .subId = 4},
+    {.label = "Two-Handed Maces", .subId = 5},
+    {.label = "Polearms", .subId = 6},
+    {.label = "One-Handed Swords", .subId = 7},
+    {.label = "Two-Handed Swords", .subId = 8},
+    {.label = "Staves", .subId = 10},
+    {.label = "Fist Weapons", .subId = 13},
+    {.label = "Miscellaneous", .subId = 14},
+    {.label = "Daggers", .subId = 15},
+    {.label = "Thrown", .subId = 16},
+    {.label = "Crossbows", .subId = 18},
+    {.label = "Wands", .subId = 19},
+    {.label = "Fishing Poles", .subId = 20},
 };
-inline constexpr int kNumAuctionWeaponSubs = 16;
+inline constexpr int kNumAuctionWeaponSubs = static_cast<int>(std::size(kAuctionWeaponSubs));
 
+// In the client's order and wording: addons index the list by position and
+// match the names against GetItemInfo.
 inline constexpr AuctionSubFilter kAuctionArmorSubs[] = {
-    {.label = "All", .subId = kAuctionAny}, {.label = "Cloth", .subId = 1}, {.label = "Leather", .subId = 2}, {.label = "Mail", .subId = 3},
-    {.label = "Plate", .subId = 4}, {.label = "Shield", .subId = 6}, {.label = "Miscellaneous", .subId = 0},
+    {.label = "All", .subId = kAuctionAny},
+    {.label = "Miscellaneous", .subId = 0},
+    {.label = "Cloth", .subId = 1},
+    {.label = "Leather", .subId = 2},
+    {.label = "Mail", .subId = 3},
+    {.label = "Plate", .subId = 4},
+    {.label = "Shields", .subId = 6},
+    {.label = "Librams", .subId = 7},
+    {.label = "Idols", .subId = 8},
+    {.label = "Totems", .subId = 9},
+    {.label = "Sigils", .subId = 10},
 };
-inline constexpr int kNumAuctionArmorSubs = 7;
+inline constexpr int kNumAuctionArmorSubs = static_cast<int>(std::size(kAuctionArmorSubs));
 
 /// Equipment-slot ids, carried in the auctionSlotID field of the same request.
 inline constexpr AuctionSlotFilter kAuctionSlots[] = {

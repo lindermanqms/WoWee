@@ -90,6 +90,16 @@ std::vector<std::string> TocFile::getSavedVariablesPerCharacter() const {
     return (it != directives.end()) ? parseVarList(it->second) : std::vector<std::string>{};
 }
 
+std::vector<std::string> TocFile::getDependencies() const {
+    std::vector<std::string> all;
+    for (const char* key : {"Dependencies", "RequiredDeps", "OptionalDeps"}) {
+        const auto it = directives.find(key);
+        if (it == directives.end()) continue;
+        for (std::string& name : parseVarList(it->second)) all.push_back(std::move(name));
+    }
+    return all;
+}
+
 std::optional<TocFile> parseTocFile(const std::string& tocPath) {
     std::ifstream f(tocPath);
     if (!f.is_open()) return std::nullopt;
