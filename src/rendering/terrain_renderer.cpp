@@ -1302,10 +1302,6 @@ int TerrainRenderer::getTriangleCount() const {
     return total;
 }
 
-bool TerrainRenderer::isChunkVisible(const TerrainChunkGPU& chunk, const Frustum& frustum) {
-    return frustum.intersectsSphere(chunk.boundingSphereCenter, chunk.boundingSphereRadius);
-}
-
 void TerrainRenderer::calculateBoundingSphere(TerrainChunkGPU& gpuChunk,
                                                 const pipeline::ChunkMesh& meshChunk) {
     if (meshChunk.vertices.empty()) {
