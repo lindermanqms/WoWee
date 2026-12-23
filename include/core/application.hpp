@@ -213,6 +213,7 @@ private:
     struct StageStat {
         double totalMs = 0.0;
         float worstMs = 0.0f;
+        float lastMs = 0.0f;  ///< this frame, for WOWEE_FRAMETIMES
         int frames = 0;
     };
     /// WOWEE_FRAME_PROFILE. The breakdown below is reported at info, which the

@@ -11503,7 +11503,9 @@ void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons butt
     static double lastReport = 0.0;
     const double now = static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count()) / 1000.0;
-    if (now - lastReport >= 1.0) {
+    // Walks every widget twice, so it is asked for rather than always on.
+    static const bool reportMouse = core::envFlagEnabled("WOWEE_UI_REPORTS", false);
+    if (reportMouse && now - lastReport >= 1.0) {
         size_t mouseFrames = 0;
         for (uint32_t id = 1; id < widgets_.size(); ++id) {
             const auto* w = widgets_.get(id);

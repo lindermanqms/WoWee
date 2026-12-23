@@ -1043,6 +1043,13 @@ void GameScreen::renderNameplates(game::GameHandler& gameHandler) {
         float cullDist = isTarget ? 60.0f : (isPlayer ? 40.0f : 20.0f);
         if (distSq > cullDist * cullDist) continue;
 
+        // Project to clip space
+        glm::vec4 clipPos = viewProj * glm::vec4(renderPos, 1.0f);
+        if (clipPos.w <= 0.01f) continue;  // Behind camera
+
+        glm::vec3 ndc = glm::vec3(clipPos) / clipPos.w;
+        if (ndc.x < -1.2f || ndc.x > 1.2f || ndc.y < -1.2f || ndc.y > 1.2f) continue;
+
         // Behind a building is out of sight, and a name that reads through a
         // wall is worse than no name: it puts a player in a room they are not
         // in. Distance and the frustum were the only tests here, so every
@@ -1058,13 +1065,6 @@ void GameScreen::renderNameplates(game::GameHandler& gameHandler) {
                           guid, camPos, renderPos)) {
             continue;
         }
-
-        // Project to clip space
-        glm::vec4 clipPos = viewProj * glm::vec4(renderPos, 1.0f);
-        if (clipPos.w <= 0.01f) continue;  // Behind camera
-
-        glm::vec3 ndc = glm::vec3(clipPos) / clipPos.w;
-        if (ndc.x < -1.2f || ndc.x > 1.2f || ndc.y < -1.2f || ndc.y > 1.2f) continue;
 
         // NDC → screen pixels.
         // The camera bakes the Vulkan Y-flip into the projection matrix, so

@@ -1463,7 +1463,15 @@ void Application::run() {
         }();
         if (frameTimes) {
             static int unflushed = 0;
-            std::fprintf(frameTimes, "%.3f\n", static_cast<double>(deltaNs) / 1e6);
+            std::fprintf(frameTimes, "%.3f", static_cast<double>(deltaNs) / 1e6);
+            // A slow one says where it went.
+            for (auto& [stage, stat] : stageStats_) {
+                if (deltaNs > 22'000'000 && stat.lastMs > 1.0f) {
+                    std::fprintf(frameTimes, " %s=%.1f", stage.c_str(), static_cast<double>(stat.lastMs));
+                }
+                stat.lastMs = 0.0f;
+            }
+            std::fputc('\n', frameTimes);
             if (++unflushed >= 30) { std::fflush(frameTimes); unflushed = 0; }
         }
         // Capped, so a stall - a breakpoint, a swapchain rebuild, a machine
@@ -5209,6 +5217,7 @@ void Application::noteStageTime(const char* stage, float milliseconds) {
     stat.totalMs += milliseconds;
     stat.frames += 1;
     if (milliseconds > stat.worstMs) stat.worstMs = milliseconds;
+    stat.lastMs = milliseconds;
 }
 
 void Application::reportStageTimes() {

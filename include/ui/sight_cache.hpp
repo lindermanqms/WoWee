@@ -43,7 +43,12 @@ public:
         // them streams in and out.
         const bool moved = glm::distance(e.from, from) > kMovedUnits ||
                            glm::distance(e.to, to) > kMovedUnits;
-        if (moved || e.age >= kMaxAgeFrames) {
+        // Not all in one frame: subjects that came into view together, or any
+        // camera movement, had every query fall due at once, and a dozen of
+        // them in a city is half a frame. The key spreads them out.
+        const int due = moved ? kMovedAgeFrames + static_cast<int>(key % kMovedAgeFrames)
+                              : kMaxAgeFrames + static_cast<int>(key % kMaxAgeFrames);
+        if (e.age >= due) {
             e.from = from;
             e.to = to;
             e.age = 0;
@@ -57,6 +62,7 @@ public:
 private:
     static constexpr std::size_t kMaxEntries = 512;
     static constexpr float kMovedUnits = 0.5f;
+    static constexpr int kMovedAgeFrames = 4;
     static constexpr int kMaxAgeFrames = 15;
 
     struct Entry {

@@ -1356,8 +1356,12 @@ void WidgetRenderer::layout(WidgetTree& tree, float screenW, float screenH) {
     // and for the same reason. Text changes while the game runs, so they
     // cannot simply stop; a few times a second catches the same labels and
     // costs nothing measurable.
+    //
+    // Not nothing: once a second the frame that held them ran 7ms long with
+    // addons loaded, which is a hitch the player sees. So only when asked.
+    static const bool reportText = core::envFlagEnabled("WOWEE_UI_REPORTS", false);
     static double lastReportScan = 0.0;
-    if (now - lastReportScan > 1.0) {
+    if (reportText && now - lastReportScan > 1.0) {
         lastReportScan = now;
         reportOverflowingText(tree);
         reportLetteredAmounts(tree);
