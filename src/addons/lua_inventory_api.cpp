@@ -2146,7 +2146,8 @@ static int lua_GetItemTooltipData(lua_State* L) {
     // Unique / Heroic flags
     if (info->maxCount == 1) { lua_pushboolean(L, 1); lua_setfield(L, -2, "isUnique"); }
     if (info->itemFlags & 0x8) { lua_pushboolean(L, 1); lua_setfield(L, -2, "isHeroic"); }
-    if (info->itemFlags & 0x1000000) { lua_pushboolean(L, 1); lua_setfield(L, -2, "isUniqueEquipped"); }
+    // ITEM_FLAG_UNIQUE_EQUIPPABLE = 0x00080000 (0x01000000 is ITEM_FLAG_HAS_QUEST_GLOW).
+    if (info->itemFlags & 0x00080000u) { lua_pushboolean(L, 1); lua_setfield(L, -2, "isUniqueEquipped"); }
     // Bind type
     lua_pushnumber(L, info->bindType);
     lua_setfield(L, -2, "bindType");
