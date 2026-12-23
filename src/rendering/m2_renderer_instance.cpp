@@ -46,6 +46,7 @@ void M2Renderer::setInstancePosition(uint32_t instanceId, const glm::vec3& posit
     const glm::vec3 oldBoundsMax = inst.worldBoundsMax;
 
     inst.position = position;
+    noteInstanceMoved(inst);
     inst.updateModelMatrix();
     // Use cachedModel instead of a fresh models.find() - the pointer was set
     // at addInstance and stays valid as long as the instance exists.
@@ -208,6 +209,7 @@ void M2Renderer::setInstanceTransform(uint32_t instanceId, const glm::mat4& tran
 
     // Extract position from transform for bounds
     inst.position = glm::vec3(transform[3]);
+    noteInstanceMoved(inst);
 
     // The dedup map is keyed on position, so it has to move with the instance.
     // It did not, and only rebuildSpatialIndex ever put it right - which this
@@ -285,31 +287,28 @@ void M2Renderer::removeInstance(uint32_t instanceId) {
 
     // Rebuild the lightweight auxiliary index vectors (smoke, portal, etc.)
     // These are small vectors of indices that are rebuilt cheaply.
-    clearKindIndices();
-    for (size_t i = 0; i < instances.size(); i++) fileKindIndices(instances[i], i);
+    nearSetDirty_ = true;
+    ++nearSetGeneration_;
 }
 
 void M2Renderer::setInstanceIsGameObject(uint32_t instanceId, bool isGameObject) {
     auto idxIt = instanceIndexById.find(instanceId);
     if (idxIt == instanceIndexById.end() || idxIt->second >= instances.size()) return;
     instances[idxIt->second].isGameObject = isGameObject;
+    noteInstanceMoved(instances[idxIt->second]);
 }
 
 void M2Renderer::setSkipCollision(uint32_t instanceId, bool skip) {
-    for (auto& inst : instances) {
-        if (inst.id == instanceId) {
-            inst.skipCollision = skip;
-            return;
-        }
+    const auto it = instanceIndexById.find(instanceId);
+    if (it != instanceIndexById.end() && it->second < instances.size()) {
+        instances[it->second].skipCollision = skip;
     }
 }
 
 void M2Renderer::setSkipWallCollision(uint32_t instanceId, bool skip) {
-    for (auto& inst : instances) {
-        if (inst.id == instanceId) {
-            inst.skipWallCollision = skip;
-            return;
-        }
+    const auto it = instanceIndexById.find(instanceId);
+    if (it != instanceIndexById.end() && it->second < instances.size()) {
+        instances[it->second].skipWallCollision = skip;
     }
 }
 
@@ -453,6 +452,8 @@ void M2Renderer::clearInstances() {
     for (auto& ids : cullSubmittedIds_) ids.clear();
     for (auto& ids : cullReadableIds_) ids.clear();
     clearKindIndices();
+    nearSetDirty_ = true;
+    ++nearSetGeneration_;
     smokeParticles.clear();
     smokeEmitAccum = 0.0f;
 }
@@ -487,6 +488,7 @@ void M2Renderer::cacheModelFlags(M2Instance& instance, const M2ModelGPU& model) 
 }
 
 void M2Renderer::clearKindIndices() {
+    nearIndices_.clear();
     smokeInstanceIndices_.clear();
     portalInstanceIndices_.clear();
     animatedInstanceIndices_.clear();
@@ -496,6 +498,7 @@ void M2Renderer::clearKindIndices() {
 }
 
 void M2Renderer::fileKindIndices(const M2Instance& instance, size_t idx) {
+    nearIndices_.push_back(static_cast<uint32_t>(idx));
     if (instance.cachedIsSmoke) smokeInstanceIndices_.push_back(idx);
     if (instance.cachedIsInstancePortal) portalInstanceIndices_.push_back(idx);
     if (instance.cachedHasParticleEmitters) particleInstanceIndices_.push_back(idx);
@@ -513,7 +516,8 @@ void M2Renderer::rebuildSpatialIndex() {
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
     instanceIndexById.reserve(instances.size());
-    clearKindIndices();
+    nearSetDirty_ = true;
+    ++nearSetGeneration_;
 
     for (size_t i = 0; i < instances.size(); i++) {
         auto& inst = instances[i];
@@ -531,8 +535,6 @@ void M2Renderer::rebuildSpatialIndex() {
                         .qz = static_cast<int32_t>(std::round(inst.position.z * 10.0f))};
             instanceDedupMap_[dk] = inst.id;
         }
-
-        fileKindIndices(inst, i);
 
         insertBounds(spatialGrid, inst.worldBoundsMin, inst.worldBoundsMax, inst.id);
     }

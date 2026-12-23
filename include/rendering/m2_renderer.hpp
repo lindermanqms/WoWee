@@ -339,6 +339,10 @@ struct M2Instance {
     /// - so the press is the only thing that can say the click landed on this
     /// one and not the scenery beside it.
     float highlight = 0.0f;
+    /// In M2Renderer's near set. One that has been moved since it was made is
+    /// kept there for good, because nothing re-measures it when it moves again.
+    bool inNearSet = false;
+    bool moved = false;
     /// An alpha its owner sets on the whole model - the sky's crossfade
     /// between zones. Below one the instance is drawn in the blended pass
     /// alone, every layer of it, since an opaque layer cannot fade otherwise.
@@ -1177,6 +1181,33 @@ private:
     /// rebuilds `instances` goes through these two, which is what lets a list
     /// be added without finding all six of them.
     void clearKindIndices();
+
+    // --- The near set (m2_near_set.cpp) ---
+    //
+    // A loaded area holds ninety thousand doodads and draws two thousand. Every
+    // per-frame pass here used to walk all of them. They walk these instead:
+    // whatever could be drawn from within kNearSetSlack of where the set was
+    // last built. The kind lists above are filed from it too, so a brazier
+    // three zones away neither burns nor lights anything.
+    /// Bring the set up to date with the camera and with what has been removed.
+    void refreshNearSet(const glm::vec3& camPos);
+    void rebuildNearSet(const glm::vec3& camPos);
+    /// Note that an instance was moved by its owner, which keeps it in the set.
+    void noteInstanceMoved(M2Instance& inst);
+    /// The same idea for shadow casters, measured in light space: a tree too
+    /// far off to be drawn still throws a shadow into view at a low sun.
+    void refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float shadowRadius);
+    std::vector<uint32_t> nearIndices_;
+    glm::vec3 nearSetCenter_{0.0f};
+    float nearSetBaseDist_ = 0.0f;       ///< base doodad distance it was built for
+    float nearSetViewDist_ = 0.0f;
+    float nearSetGroundDist_ = 0.0f;
+    bool nearSetDirty_ = true;
+    uint64_t nearSetGeneration_ = 0;     ///< bumped whenever array positions change
+    std::vector<uint32_t> shadowNearIndices_;
+    glm::mat4 shadowNearMatrix_{0.0f};
+    size_t shadowNearCount_ = 0;         ///< instances already considered for it
+    uint64_t shadowNearGeneration_ = ~0ull;
     void fileKindIndices(const M2Instance& instance, size_t idx);
     static constexpr int MAX_SMOKE_PARTICLES = 1000;
     float smokeEmitAccum = 0.0f;

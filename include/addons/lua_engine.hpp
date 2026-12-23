@@ -329,7 +329,7 @@ private:
     /// Guards against two handlers triggering each other without end.
     int eventDepth_ = 0;
     std::string lastError_;
-    unsigned long long chunkTimeoutMs_ = 0;
+    unsigned long long chunkTimeoutMs_ = 20000;
 
     /// A 1.12 combat log line: the event, the GlobalStrings pattern and its
     /// arguments, as buildClassicCombatMessage decided them. Formats the

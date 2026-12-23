@@ -102,6 +102,7 @@ void WidgetTree::reset() {
     visibilityPending_.clear();
     sizePending_.clear();
     drawOrder_.clear();
+    visibleIds_.clear();
     linkRects_.clear();
     scrollFrames_.clear();
     messageFrames_.clear();
@@ -728,7 +729,29 @@ void WidgetTree::noteScreenSize(float pixelW, float pixelH) {
     // The same scale the full pass works out, so a rect resolved before that
     // pass is in the units everything else will be in.
     uiScale_ = (pixelH / kInterfaceHeight) * userScale_;
+    // Placed as well as noted. An addon that sizes a frame of its own from
+    // UIParent while it loads - ElvUI anchors its whole interface to one - got
+    // zero, and nothing measures it again afterwards.
+    placeRoots();
     markLayoutDirty();
+}
+
+void WidgetTree::placeRoots() {
+    const float scale = (uiScale_ > 0.0f) ? uiScale_ : 1.0f;
+    if (Widget* rootW = get(rootId_)) {
+        rootW->left = 0.0f;
+        rootW->bottom = 0.0f;
+        rootW->rectW = lastPixelW_ / scale;
+        rootW->rectH = lastPixelH_ / scale;
+        rootW->effScale = 1.0f;
+    }
+    if (Widget* ui = get(uiParentId_)) {
+        ui->left = safeLeft_ / scale;
+        ui->bottom = safeBottom_ / scale;
+        ui->rectW = std::max((lastPixelW_ - safeLeft_ - safeRight_) / scale, 1.0f);
+        ui->rectH = std::max((lastPixelH_ - safeTop_ - safeBottom_) / scale, 1.0f);
+        ui->effScale = 1.0f;
+    }
 }
 
 void WidgetTree::resolveWidget(uint32_t id) {
@@ -807,6 +830,7 @@ void WidgetTree::layout(float pixelW, float pixelH) {
 
     const auto solveStart = std::chrono::steady_clock::now();
     visibleThisPass_ = 0;
+    visibleIds_.clear();
 
     Widget& rootW = widgets_[rootId_];
     rootW.left = 0.0f;
@@ -847,6 +871,10 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     }
     lastWalkMs_ = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - solveStart).count();
+
+    if (rootW.visible) visibleIds_.push_back(rootId_);
+    if (const Widget* ui = get(uiParentId_); ui && ui->visible) visibleIds_.push_back(uiParentId_);
+    std::sort(visibleIds_.begin(), visibleIds_.end());
 
     const auto drawOrderStart = std::chrono::steady_clock::now();
     collectDrawOrder();
@@ -1028,6 +1056,9 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
             target->texturePath.empty() && !target->solidColor && target->externalTexture == 0) w->placed = false;
     }
     w->visible = w->visibleChain && w->placed;
+    // Only from the full pass: a rect worked out for a script that asked
+    // stamps the widget and must not list it twice.
+    if (w->visible && layingOut_) visibleIds_.push_back(id);
     // Clipping is inherited: anything under a scroll frame is bounded by it,
     // however deep, because a scroll child holds frames of its own.
     //
@@ -1291,8 +1322,9 @@ uint32_t WidgetTree::hitTestWheel(float x, float y) const {
 
 uint32_t WidgetTree::hitTestFor(float x, float y, bool forWheel) const {
     const Widget* best = nullptr;
-    for (const Widget& w : widgets_) {
-        if (w.id == 0 || w.kind != WidgetKind::Frame) continue;
+    for (const uint32_t visibleId : visibleIds_) {
+        const Widget& w = widgets_[visibleId];
+        if (w.kind != WidgetKind::Frame) continue;
         if (!w.visible) continue;
         // The wheel is enabled separately from the mouse and a scroll frame
         // asks for only the wheel, so requiring mouseEnabled for both hid
@@ -1389,8 +1421,8 @@ bool WidgetTree::buttonArtVisible(const Widget& w) const {
 
 void WidgetTree::collectDrawOrder() {
     drawOrder_.clear();
-    for (const Widget& w : widgets_) {
-        if (w.id == 0) continue;
+    for (const uint32_t visibleId : visibleIds_) {
+        const Widget& w = widgets_[visibleId];
         if (!w.visible) continue;
         if (w.effAlpha <= 0.001f) continue;
         // Frames are containers, except when they carry a backdrop or are a

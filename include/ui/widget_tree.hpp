@@ -889,6 +889,12 @@ public:
                             : (scale > kMaxUserScale ? kMaxUserScale : scale);
         if (clamped == userScale_) return;
         userScale_ = clamped;
+        // At once where the screen is known: an addon that scales the interface
+        // reads UIParent's size back in the next line and builds on the answer.
+        if (lastPixelH_ > 0.0f) {
+            uiScale_ = (lastPixelH_ / kInterfaceHeight) * userScale_;
+            placeRoots();
+        }
         // Every rect is stale after a scale change, and this said so through
         // layoutDirty_ - the half of the mechanism nothing read. The live half
         // is the generation counter, so it says it through that now.
@@ -1084,6 +1090,7 @@ public:
 
     /// Widgets to draw, in the order to draw them. Only those that resolved to a
     /// visible, non-empty rect. Valid until the next layout().
+    [[nodiscard]] const std::vector<uint32_t>& visibleIds() const { return visibleIds_; }
     [[nodiscard]] const std::vector<const Widget*>& drawOrder() const { return drawOrder_; }
 
 private:
@@ -1121,6 +1128,10 @@ private:
     uint64_t cleanPasses_ = 0;
     uint64_t totalPasses_ = 0;
     uint32_t visibleThisPass_ = 0;
+    /// What the last full pass found visible, in creation order. A loaded
+    /// interface with addons is 58000 widgets and 500 of them are on screen;
+    /// everything that only concerns those walks this instead.
+    std::vector<uint32_t> visibleIds_;
     uint32_t lastVisibleCount_ = 0;
 
 public:
@@ -1165,6 +1176,8 @@ public:
     /// anything - not a guess. The next full pass overwrites both values as it
     /// always did.
     void noteScreenSize(float pixelW, float pixelH);
+    /// Give the screen and UIParent their rects for the size and scale held.
+    void placeRoots();
     [[nodiscard]] float screenPixelW() const { return lastPixelW_; }
     [[nodiscard]] float screenPixelH() const { return lastPixelH_; }
 

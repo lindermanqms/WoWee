@@ -431,7 +431,10 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
     ribbonDraws_.clear();
     auto& draws = ribbonDraws_;
 
-    for (const auto& inst : instances) {
+    // Only an instance with emitters is ever given ribbon edges; see update().
+    for (const size_t idx : particleInstanceIndices_) {
+        if (idx >= instances.size()) continue;
+        const auto& inst = instances[idx];
         if (!inst.cachedModel) continue;
         const auto& gpu = *inst.cachedModel;
         if (gpu.isInstancePortal) continue;
@@ -537,7 +540,9 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
         if (++ribbonDiagFrame_ % 300 == 1) {
             size_t spellRibbonDraws = 0;
             size_t spellRibbonVerts = 0;
-            for (const auto& inst : instances) {
+            for (const size_t idx : particleInstanceIndices_) {
+                if (idx >= instances.size()) continue;
+                const auto& inst = instances[idx];
                 if (!inst.cachedModel || !inst.cachedModel->isSpellEffect) continue;
                 for (const auto& ribbonEdge : inst.ribbonEdges) {
                     if (ribbonEdge.size() >= 2) {
@@ -790,7 +795,9 @@ void M2Renderer::renderM2Particles(VkCommandBuffer cmd, VkDescriptorSet perFrame
         static uint32_t spellParticleDiagFrame_ = 0;
         if (++spellParticleDiagFrame_ % 300 == 1) {
             size_t spellPtc = 0;
-            for (const auto& inst : instances) {
+            for (const size_t idx : particleInstanceIndices_) {
+                if (idx >= instances.size()) continue;
+                const auto& inst = instances[idx];
                 if (inst.cachedModel && inst.cachedModel->isSpellEffect)
                     spellPtc += inst.particles.size();
             }

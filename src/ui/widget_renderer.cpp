@@ -2098,8 +2098,10 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
         // six rounds of reasoning about the code had each been wrong.
         static const bool tipDiag = std::getenv("WOWEE_TOOLTIP_DIAG") != nullptr;
         int seenTooltip = 0, seenVisible = 0, seenWithLines = 0, sized = 0;
-        for (size_t id = 1; id < tree.size(); ++id) {
-            Widget* w = tree.get(static_cast<uint32_t>(id));
+        // By index: drawing a tooltip may measure widgets, never lay them out.
+        const std::vector<uint32_t>& onScreen = tree.visibleIds();
+        for (size_t k = 0; k < onScreen.size(); ++k) {
+            Widget* w = tree.get(onScreen[k]);
             if (!w || !w->isTooltip) continue;
             ++seenTooltip;
             if (w->visible) ++seenVisible;
@@ -2123,7 +2125,7 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
             // it had and the size it wanted.
             tree.markLayoutDirty();
             const float wantW = w->width, wantH = w->height;
-            tree.resolveWidget(static_cast<uint32_t>(id));
+            tree.resolveWidget(w->id);
 
             // What the tooltip asked for against what it got, a few times a
             // second. Four rounds of reasoning about this have each been

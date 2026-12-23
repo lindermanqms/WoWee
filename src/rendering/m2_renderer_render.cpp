@@ -182,6 +182,7 @@ uint32_t M2Renderer::createInstance(uint32_t modelId, const glm::vec3& position,
     censusInstance(instance);
     instances.push_back(instance);
     size_t idx = instances.size() - 1;
+    instances[idx].inNearSet = true;
     fileKindIndices(instances[idx], idx);
     instanceIndexById[instance.id] = idx;
     insertBounds(spatialGrid, instance.worldBoundsMin, instance.worldBoundsMax, instance.id);
@@ -263,6 +264,7 @@ uint32_t M2Renderer::createInstanceWithMatrix(uint32_t modelId, const glm::mat4&
     censusInstance(instance);
     instances.push_back(instance);
     size_t idx = instances.size() - 1;
+    instances[idx].inNearSet = true;
     fileKindIndices(instances[idx], idx);
     instanceIndexById[instance.id] = idx;
     insertBounds(spatialGrid, instance.worldBoundsMin, instance.worldBoundsMax, instance.id);
@@ -290,6 +292,7 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
     if (spatialIndexDirty_) {
         rebuildSpatialIndex();
     }
+    refreshNearSet(cameraPos);
 
     float dtMs = deltaTime * 1000.0f;
 
@@ -383,7 +386,7 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
     }
 
     // --- Normal M2 animation update ---
-    // Advance animTime for ALL instances (needed for texture UV animation on static doodads).
+    // Advance animTime for every near instance (needed for texture UV animation on static doodads).
     // This is a tight loop touching only one float per instance - no hash lookups.
     //
     // An instance the bone loop below does not step is wrapped here, at the
@@ -392,7 +395,9 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
     // waterfall with no bones of its own scrolled once after it loaded and
     // then stood still, and one with emitters - wrapped at a fixed 3.3 s
     // below, whatever its sequence - stopped for the rest of each lap.
-    for (auto& instance : instances) {
+    for (const uint32_t nearIdx : nearIndices_) {
+        if (nearIdx >= instances.size()) continue;
+        auto& instance = instances[nearIdx];
         instance.animTime += dtMs;
         instance.globalSequenceTime += dtMs;
         // A boat asks once whether it is on water - the canal may stream in
@@ -789,9 +794,10 @@ void M2Renderer::prepareRender(uint32_t frameIndex, const Camera& camera) {
 // buffer. render() consumes the completed output left in this frame slot from
 // its previous use; this dispatch produces results for the slot's next reuse.
 void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, const Camera& camera) {
+    refreshNearSet(camera.getPosition());
     if (!cullPipeline_ || instances.empty()) return;
 
-    const uint32_t numInstances = std::min(static_cast<uint32_t>(instances.size()), MAX_CULL_INSTANCES);
+    const uint32_t numInstances = std::min(static_cast<uint32_t>(nearIndices_.size()), MAX_CULL_INSTANCES);
 
     // --- Compute per-instance adaptive distances (same formula as old CPU cull) ---
     const float targetRenderDist = viewDistanceScale_ *
@@ -897,7 +903,7 @@ void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, c
     if (input || submittedIds) {
         const float viewDistance = cappedViewDistance();
         for (uint32_t i = 0; i < numInstances; i++) {
-            const auto& inst = instances[i];
+            const auto& inst = instances[nearIndices_[i]];
             if (submittedIds) submittedIds[i] = inst.id;
             if (!input) continue;
             float effectiveMaxDistSq = rendering::m2InstanceMaxDistSq(
@@ -1030,7 +1036,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
     // GPU cull results - dispatchCullCompute() already updated smoothedRenderDist_.
     // Use the cached value (set by dispatchCullCompute or fallback below).
     const uint32_t frameIndex = vkCtx_->getCurrentFrame();
-    const uint32_t numInstances = std::min(static_cast<uint32_t>(instances.size()), MAX_CULL_INSTANCES);
+    const uint32_t numInstances = std::min(static_cast<uint32_t>(nearIndices_.size()), MAX_CULL_INSTANCES);
     const uint32_t* visibility = static_cast<const uint32_t*>(cullOutputMapped_[frameIndex]);
     const bool gpuCullAvailable = (cullPipeline_ != VK_NULL_HANDLE && visibility != nullptr);
 
@@ -1056,8 +1062,9 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             // Fast path: with no churn since that dispatch the ordering still
             // matches, so skip the hash lookup.
             M2Instance* inst = nullptr;
-            if (k < instances.size() && instances[k].id == ids[k]) {
-                inst = &instances[k];
+            if (k < nearIndices_.size() && nearIndices_[k] < instances.size() &&
+                instances[nearIndices_[k]].id == ids[k]) {
+                inst = &instances[nearIndices_[k]];
             } else {
                 auto idxIt = instanceIndexById.find(ids[k]);
                 if (idxIt == instanceIndexById.end() || idxIt->second >= instances.size())
@@ -1134,7 +1141,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         rendering::M2_GAME_OBJECT_MIN_RENDER_DISTANCE *
         rendering::M2_GAME_OBJECT_MIN_RENDER_DISTANCE);
 
-    const uint32_t totalInstances = static_cast<uint32_t>(instances.size());
+    const uint32_t totalInstances = static_cast<uint32_t>(nearIndices_.size());
     struct VisibleChunk {
         std::vector<VisibleEntry> opaque;
         std::vector<VisibleEntry> transparent;
@@ -1152,7 +1159,9 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         auto& out = chunks[chunk];
         out.opaque.reserve((end - begin) / 3);
         out.transparent.reserve((end - begin) / 12);
-        for (uint32_t i = begin; i < end; ++i) {
+        for (uint32_t slot = begin; slot < end; ++slot) {
+            const uint32_t i = nearIndices_[slot];
+            if (i >= instances.size()) continue;
             const auto& instance = instances[i];
             float distSq;
             float effectiveMaxDistSq;
@@ -1171,7 +1180,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                 glm::vec3 toCam = instance.position - camPos;
                 distSq = glm::dot(toCam, toCam);
                 effectiveMaxDistSq = instanceMaxDistSq;
-            } else if (gpuCullAvailable && i < numInstances) {
+            } else if (gpuCullAvailable && slot < numInstances) {
                 // Per-instance verdict scattered above - indexing visibility[]
                 // directly here would read the slot of whichever instance held
                 // this array position when the dispatch was recorded.
@@ -2413,7 +2422,8 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
     // this pass, and none of it is drawing.
     shadowCasters_[0].clear();
     shadowCasters_[1].clear();
-    for (uint32_t i = 0; i < instances.size(); ++i) {
+    refreshShadowNearSet(lightSpaceMatrix, shadowRadius);
+    for (const uint32_t i : shadowNearIndices_) {
         const auto& instance = instances[i];
         if (!instance.cachedIsValid || instance.cachedIsSmoke ||
             instance.cachedIsInvisibleTrap) continue;

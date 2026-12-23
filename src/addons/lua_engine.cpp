@@ -9513,9 +9513,130 @@ void LuaEngine::fireClassicCombatLine(const std::vector<std::string>& args) {
     fireEvent(args[0], {text, "", "", "", "", "", "0", "0", "", "0", "0", ""});
 }
 
+namespace {
+
+/// Appends the Lua call stack to an error message.
+///
+/// An error says where it happened; the interesting part is nearly always how
+/// it got there. "dropdownMenu is nil at unitpopup.lua:484" cost several rounds
+/// of reading to trace back to the OnLoad that started it, and the stack was
+/// there the whole time - it just was not being asked for. Installed as the
+/// message handler so it runs before the stack unwinds.
+///
+/// Written by hand rather than through debug.traceback because the debug
+/// library is deliberately not opened.
+int luaTracebackHandler(lua_State* L) {
+    const char* msg = lua_tostring(L, 1);
+    std::string out = msg ? msg : "(error)";
+    for (int level = 1; level < 12; ++level) {
+        lua_Debug ar;
+        if (!lua_getstack(L, level, &ar)) break;
+        if (!lua_getinfo(L, "Sln", &ar)) break;
+        out += "\n      at ";
+        out += (ar.short_src[0] ? ar.short_src : "?");
+        out += ":" + std::to_string(ar.currentline);
+        if (ar.name) { out += " in "; out += ar.name; }
+    }
+    lua_pushstring(L, out.c_str());
+    return 1;
+}
+
+/// Loads and runs a chunk with the traceback handler in place. Returns the
+/// same non-zero-on-error convention as luaL_dostring.
+/// With an addon named, the chunk receives that name and the addon's private
+/// table as its arguments; every file of one addon gets the same table.
+int runChunk(lua_State* L, const char* chunk, size_t len, const char* name,
+             const std::string& addon = {}) {
+    const int base = lua_gettop(L);
+    lua_pushcfunction(L, luaTracebackHandler);
+    if (luaL_loadbuffer(L, chunk, len, name) != 0) {
+        // A syntax error has no stack to walk; leave the message where the
+        // caller expects it and drop the handler underneath it.
+        lua_remove(L, base + 1);
+        return 1;
+    }
+    int args = 0;
+    if (!addon.empty()) {
+        lua_pushlstring(L, addon.data(), addon.size());
+        const std::string key = "wowee.addon." + addon;
+        lua_getfield(L, LUA_REGISTRYINDEX, key.c_str());
+        if (!lua_istable(L, -1)) {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            lua_pushvalue(L, -1);
+            lua_setfield(L, LUA_REGISTRYINDEX, key.c_str());
+        }
+        args = 2;
+    }
+    const int rc = lua_pcall(L, args, 0, base + 1);
+    lua_remove(L, base + 1);
+    return rc;
+}
+
+/// When the running chunk must give up. Wall clock rather than a count of VM
+/// instructions: the runaway this was written for spends nearly all its time
+/// inside one C binding - a table rehash that grows with every call - so it
+/// executes very few Lua instructions per second and a generous instruction
+/// budget never came due while the client sat frozen.
+std::chrono::steady_clock::time_point gChunkDeadline{};
+
+/// Reports where the VM actually is - the Lua source and line - which a C++
+/// backtrace cannot tell you: that only names the binding being called, not
+/// the loop calling it.
+void runawayHook(lua_State* L, lua_Debug*) {
+    if (std::chrono::steady_clock::now() < gChunkDeadline) return;
+
+    std::string where = "unknown";
+    lua_Debug info;
+    if (lua_getstack(L, 0, &info) && lua_getinfo(L, "Sl", &info)) {
+        where = std::string(info.short_src[0] ? info.short_src : "?") + ":" +
+                std::to_string(info.currentline);
+    }
+    // Several levels of it, because the innermost line is often a helper and
+    // the loop that will not end is the caller.
+    for (int level = 1; level < 6; ++level) {
+        lua_Debug up;
+        if (!lua_getstack(L, level, &up) || !lua_getinfo(L, "Sln", &up)) break;
+        LOG_ERROR("LuaEngine:   called from ",
+                  up.short_src[0] ? up.short_src : "?", ":", up.currentline,
+                  up.name ? " in " : "", up.name ? up.name : "");
+    }
+    // Put back before unwinding, or it fires again inside the error path. Not
+    // taken off: the other handlers of the same event may be stuck as well.
+    gChunkDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    LOG_ERROR("LuaEngine: runaway script aborted at ", where);
+    luaL_error(L, "runaway script aborted at %s", where.c_str());
+}
+
+/// Installs the deadline for one chunk and takes it off again however that
+/// chunk leaves - including by error, which is the case that matters.
+struct BudgetGuard {
+    lua_State* L;
+    explicit BudgetGuard(lua_State* state, unsigned long long ms)
+        : L(ms > 0 && !lua_gethook(state) ? state : nullptr) {
+        // The outermost call holds the deadline: an event fired from inside a
+        // handler is part of what that handler is taking.
+        if (L) {
+            gChunkDeadline = std::chrono::steady_clock::now() +
+                             std::chrono::milliseconds(ms);
+            // Every few hundred instructions. A deadline is only as sharp as
+            // how often it is looked at, and a loop whose every iteration sits
+            // in a slow C call executes very few per second: at 10,000
+            // this overran 5s by 43s and then by 99s before the check came
+            // round. The check is a clock read, which costs nothing beside the
+            // work it is bounding.
+            lua_sethook(L, runawayHook, LUA_MASKCOUNT, 500);
+        }
+    }
+    ~BudgetGuard() { if (L) lua_sethook(L, nullptr, 0, 0); }
+};
+
+} // namespace
+
 void LuaEngine::fireEvent(const std::string& eventName,
                            const std::vector<std::string>& args) {
     if (!L_) return;
+    BudgetGuard guard(L_, chunkTimeoutMs_);
 
     if (eventName == "COMBAT_LOG_EVENT_UNFILTERED") recordCombatLogEvent(args);
     if (eventName == game::classic_combat::kLineEvent) {
@@ -12523,121 +12644,6 @@ bool LuaEngine::saveSavedVariables(const std::string& path, const std::vector<st
     return true;
 }
 
-namespace {
-
-/// Appends the Lua call stack to an error message.
-///
-/// An error says where it happened; the interesting part is nearly always how
-/// it got there. "dropdownMenu is nil at unitpopup.lua:484" cost several rounds
-/// of reading to trace back to the OnLoad that started it, and the stack was
-/// there the whole time - it just was not being asked for. Installed as the
-/// message handler so it runs before the stack unwinds.
-///
-/// Written by hand rather than through debug.traceback because the debug
-/// library is deliberately not opened.
-int luaTracebackHandler(lua_State* L) {
-    const char* msg = lua_tostring(L, 1);
-    std::string out = msg ? msg : "(error)";
-    for (int level = 1; level < 12; ++level) {
-        lua_Debug ar;
-        if (!lua_getstack(L, level, &ar)) break;
-        if (!lua_getinfo(L, "Sln", &ar)) break;
-        out += "\n      at ";
-        out += (ar.short_src[0] ? ar.short_src : "?");
-        out += ":" + std::to_string(ar.currentline);
-        if (ar.name) { out += " in "; out += ar.name; }
-    }
-    lua_pushstring(L, out.c_str());
-    return 1;
-}
-
-/// Loads and runs a chunk with the traceback handler in place. Returns the
-/// same non-zero-on-error convention as luaL_dostring.
-/// With an addon named, the chunk receives that name and the addon's private
-/// table as its arguments; every file of one addon gets the same table.
-int runChunk(lua_State* L, const char* chunk, size_t len, const char* name,
-             const std::string& addon = {}) {
-    const int base = lua_gettop(L);
-    lua_pushcfunction(L, luaTracebackHandler);
-    if (luaL_loadbuffer(L, chunk, len, name) != 0) {
-        // A syntax error has no stack to walk; leave the message where the
-        // caller expects it and drop the handler underneath it.
-        lua_remove(L, base + 1);
-        return 1;
-    }
-    int args = 0;
-    if (!addon.empty()) {
-        lua_pushlstring(L, addon.data(), addon.size());
-        const std::string key = "wowee.addon." + addon;
-        lua_getfield(L, LUA_REGISTRYINDEX, key.c_str());
-        if (!lua_istable(L, -1)) {
-            lua_pop(L, 1);
-            lua_newtable(L);
-            lua_pushvalue(L, -1);
-            lua_setfield(L, LUA_REGISTRYINDEX, key.c_str());
-        }
-        args = 2;
-    }
-    const int rc = lua_pcall(L, args, 0, base + 1);
-    lua_remove(L, base + 1);
-    return rc;
-}
-
-/// When the running chunk must give up. Wall clock rather than a count of VM
-/// instructions: the runaway this was written for spends nearly all its time
-/// inside one C binding - a table rehash that grows with every call - so it
-/// executes very few Lua instructions per second and a generous instruction
-/// budget never came due while the client sat frozen.
-std::chrono::steady_clock::time_point gChunkDeadline{};
-
-/// Reports where the VM actually is - the Lua source and line - which a C++
-/// backtrace cannot tell you: that only names the binding being called, not
-/// the loop calling it.
-void runawayHook(lua_State* L, lua_Debug*) {
-    if (std::chrono::steady_clock::now() < gChunkDeadline) return;
-
-    std::string where = "unknown";
-    lua_Debug info;
-    if (lua_getstack(L, 0, &info) && lua_getinfo(L, "Sl", &info)) {
-        where = std::string(info.short_src[0] ? info.short_src : "?") + ":" +
-                std::to_string(info.currentline);
-    }
-    // Several levels of it, because the innermost line is often a helper and
-    // the loop that will not end is the caller.
-    for (int level = 1; level < 6; ++level) {
-        lua_Debug up;
-        if (!lua_getstack(L, level, &up) || !lua_getinfo(L, "Sln", &up)) break;
-        LOG_ERROR("LuaEngine:   called from ",
-                  up.short_src[0] ? up.short_src : "?", ":", up.currentline,
-                  up.name ? " in " : "", up.name ? up.name : "");
-    }
-    // Off before unwinding, or it fires again inside the error path.
-    lua_sethook(L, nullptr, 0, 0);
-    LOG_ERROR("LuaEngine: runaway script aborted at ", where);
-    luaL_error(L, "runaway script aborted at %s", where.c_str());
-}
-
-/// Installs the deadline for one chunk and takes it off again however that
-/// chunk leaves - including by error, which is the case that matters.
-struct BudgetGuard {
-    lua_State* L;
-    explicit BudgetGuard(lua_State* state, unsigned long long ms) : L(state) {
-        if (L && ms > 0) {
-            gChunkDeadline = std::chrono::steady_clock::now() +
-                             std::chrono::milliseconds(ms);
-            // Every few hundred instructions. A deadline is only as sharp as
-            // how often it is looked at, and a loop whose every iteration sits
-            // in a slow C call executes very few per second: at 10,000
-            // this overran 5s by 43s and then by 99s before the check came
-            // round. The check is a clock read, which costs nothing beside the
-            // work it is bounding.
-            lua_sethook(L, runawayHook, LUA_MASKCOUNT, 500);
-        }
-    }
-    ~BudgetGuard() { if (L) lua_sethook(L, nullptr, 0, 0); }
-};
-
-} // namespace
 
 void LuaEngine::bootstrap(const char* code) {
     if (luaL_dostring(L_, code) == 0) return;
