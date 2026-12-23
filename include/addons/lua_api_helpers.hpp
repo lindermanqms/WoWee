@@ -351,10 +351,12 @@ inline uint64_t resolveUnitGuid(game::GameHandler* gh, const std::string& uid) {
         return gh->getTargetGuid();
     }
     // Compound unit IDs: targettarget, focustarget, pettarget, mouseovertarget
-    if (uid == "targettarget")    return getEntityTargetGuid(gh, gh->getTargetGuid());
-    if (uid == "focustarget")     return getEntityTargetGuid(gh, gh->getFocusGuid());
-    if (uid == "pettarget")       return getEntityTargetGuid(gh, gh->getPetGuid());
-    if (uid == "mouseovertarget") return getEntityTargetGuid(gh, gh->getMouseoverGuid());
+    // for any unit at all: "party1target" and "raid3target" as well.
+    if (uid.size() > 6 && uid.compare(uid.size() - 6, 6, "target") == 0) {
+        const uint64_t owner = resolveUnitGuid(gh, uid.substr(0, uid.size() - 6));
+        if (owner == 0) return 0;
+        return owner == gh->getPlayerGuid() ? gh->getTargetGuid() : getEntityTargetGuid(gh, owner);
+    }
     // party1-party4, raid1-raid40
     if (uid.rfind("party", 0) == 0 && uid.size() > 5) {
         int idx = 0;

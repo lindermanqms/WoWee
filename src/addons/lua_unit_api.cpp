@@ -52,8 +52,12 @@ static int lua_UnitName(lua_State* L) {
                 }
                 lua_pushstring(L, own.empty() ? "Unknown" : own.c_str());
             }
-        } else {
+        } else if (uidStr == "player") {
             lua_pushstring(L, "Unknown");
+        } else {
+            // Nobody there. Interfaces read a name as somebody: a party
+            // member's empty target had a name and no guid.
+            return luaReturnNil(L);
         }
     }
     return 1;

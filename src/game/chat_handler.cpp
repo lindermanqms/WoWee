@@ -424,8 +424,11 @@ void ChatHandler::handleMessageChat(network::Packet& packet) {
         return;
     }
 
-    // Skip server echo of our own messages (we already added a local echo)
-    if (data.senderGuid == owner_.getPlayerGuid() && data.senderGuid != 0) {
+    // Skip server echo of our own messages (we already added a local echo).
+    // Addon messages have no local echo: an addon hears its own, and a server
+    // module answering one does so in the player's name.
+    if (data.senderGuid == owner_.getPlayerGuid() && data.senderGuid != 0 &&
+        data.language != ChatLanguage::ADDON) {
         if (data.type == ChatType::WHISPER && !data.senderName.empty()) {
             owner_.lastWhisperSenderRef() = data.senderName;
         }

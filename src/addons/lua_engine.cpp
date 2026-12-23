@@ -2446,6 +2446,12 @@ int lua_Tooltip_SetTradeSkillItem(lua_State* L) {
     return 1;
 }
 
+// The alpha of a colour call. SetTextColor(GetItemQualityColor(q)) hands the
+// colour's text code over in this place, and the original takes it for opaque.
+static lua_Number alphaArg(lua_State* L, int index) {
+    return lua_isnumber(L, index) ? lua_tonumber(L, index) : 1.0;
+}
+
 /// A unit's name and level, which is what hovering a unit frame shows.
 /// IsUnit(token) - whether this tooltip is describing that unit.
 ///
@@ -3689,7 +3695,7 @@ int lua_Texture_SetTexture(lua_State* L) {
         w->color[0] = static_cast<float>(lua_tonumber(L, 2));
         w->color[1] = static_cast<float>(luaL_optnumber(L, 3, 0.0));
         w->color[2] = static_cast<float>(luaL_optnumber(L, 4, 0.0));
-        w->color[3] = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+        w->color[3] = static_cast<float>(alphaArg(L, 5));
     } else {
         w->solidColor = false;
         w->texturePath = luaL_optstring(L, 2, "");
@@ -3963,7 +3969,7 @@ int lua_FontString_SetTextColor(lua_State* L) {
         w->color[0] = static_cast<float>(luaL_optnumber(L, 2, 1.0));
         w->color[1] = static_cast<float>(luaL_optnumber(L, 3, 1.0));
         w->color[2] = static_cast<float>(luaL_optnumber(L, 4, 1.0));
-        w->color[3] = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+        w->color[3] = static_cast<float>(alphaArg(L, 5));
     }
     return 0;
 }
@@ -5539,7 +5545,7 @@ int lua_StatusBar_SetStatusBarColor(lua_State* L) {
         w->barColor[0] = static_cast<float>(luaL_optnumber(L, 2, 1.0));
         w->barColor[1] = static_cast<float>(luaL_optnumber(L, 3, 1.0));
         w->barColor[2] = static_cast<float>(luaL_optnumber(L, 4, 1.0));
-        w->barColor[3] = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+        w->barColor[3] = static_cast<float>(alphaArg(L, 5));
     }
     return 0;
 }
@@ -5643,6 +5649,18 @@ static int lua_Frame_CreateFontString(lua_State* L) {
     lua_pushstring(L, "");
     lua_setfield(L, -2, "_text");
     installRegionMethods(L, /*isTexture=*/false, /*isFontString=*/true);
+    // The font it is asked to start from. Ignored until now, so every string an
+    // addon made this way came out in the default face, size and colour.
+    if (lua_isstring(L, 4)) {
+        lua_getglobal(L, lua_tostring(L, 4));
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -2, "SetFontObject");
+            lua_pushvalue(L, -3);
+            lua_pushvalue(L, -3);
+            if (lua_pcall(L, 2, 0, 0) != 0) lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
     if (name && *name) {
         lua_pushvalue(L, -1);
         lua_setglobal(L, name);
