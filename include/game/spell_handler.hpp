@@ -279,6 +279,9 @@ public:
     /// enchantment id and nothing else.
     [[nodiscard]] uint32_t getEnchantGemItem(uint32_t enchantId) const;
     [[nodiscard]] uint8_t getSpellDispelType(uint32_t spellId) const;
+    /// False for what the buff bar leaves out, such as a warrior's stance:
+    /// SPELL_ATTR_EX_NO_AURA_ICON, or SPELL_ATTR_DO_NOT_DISPLAY.
+    [[nodiscard]] bool isAuraShown(uint32_t spellId) const;
     [[nodiscard]] bool isSpellInterruptible(uint32_t spellId) const;
     [[nodiscard]] bool isSpellPassive(uint32_t spellId) const;
     [[nodiscard]] uint32_t getSpellSchoolMask(uint32_t spellId) const;

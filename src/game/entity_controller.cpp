@@ -2392,10 +2392,19 @@ void EntityController::onValuesUpdatePlayer(const UpdateBlock& block, std::share
         owner_.detectInventorySlotBases(block.fields);
 
         PlayerFieldIndices pfi = PlayerFieldIndices::resolve();
+        const auto wornBefore = owner_.equipSlotGuidsRef();
         bool slotsChanged = applyPlayerStatFields(block.fields, pfi, false);
         if (slotsChanged) {
             owner_.rebuildOnlineInventory();
-            pendingEvents_.emit("PLAYER_EQUIPMENT_CHANGED", {});
+            // One per slot, naming the slot and whether it holds something:
+            // handlers index their own tables with it.
+            const auto& worn = owner_.equipSlotGuidsRef();
+            for (size_t slot = 0; slot < Inventory::FIRST_BAG_EQUIP_SLOT; ++slot) {
+                if (worn[slot] == wornBefore[slot]) continue;
+                std::vector<std::string> args{std::to_string(slot + 1)};
+                if (worn[slot] != 0) args.emplace_back("1");
+                pendingEvents_.emit("PLAYER_EQUIPMENT_CHANGED", args);
+            }
         }
         owner_.extractSkillFields(owner_.lastPlayerFieldsRef());
         owner_.extractExploredZoneFields(owner_.lastPlayerFieldsRef());
@@ -2942,6 +2951,7 @@ void EntityController::handleNameQueryResponse(network::Packet& packet) {
         for (auto& mail : owner_.mailInboxRef()) {
             if (mail.messageType == 0 && mail.senderGuid == data.guid) {
                 mail.senderName = data.name;
+                pendingEvents_.emit("MAIL_INBOX_UPDATE", {});
             }
         }
 
@@ -2996,6 +3006,13 @@ void EntityController::handleCreatureQueryResponse(network::Packet& packet) {
 
     if (data.isValid()) {
         creatureInfoCache[data.entry] = data;
+        // A letter from this creature was listed as "Unknown" until now.
+        for (const auto& mail : owner_.mailInboxRef()) {
+            if (mail.messageType == 3 && mail.senderEntry == data.entry) {
+                pendingEvents_.emit("MAIL_INBOX_UPDATE", {});
+                break;
+            }
+        }
         // Update all unit entities with this entry
         for (auto& [guid, entity] : entityManager.getEntities()) {
             if (entity->getType() == ObjectType::UNIT) {

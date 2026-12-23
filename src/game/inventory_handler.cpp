@@ -3270,6 +3270,9 @@ void InventoryHandler::handleMailListResult(network::Packet& packet) {
             owner_.lookupName(mail.senderGuid).empty()) {
             owner_.queryPlayerName(mail.senderGuid);
         }
+        if (mail.messageType == 3 && owner_.getCachedCreatureName(mail.senderEntry).empty()) {
+            owner_.queryCreatureInfo(mail.senderEntry, 0);
+        }
         if (mail.messageType == 2) {
             AuctionMailSubject auction;
             if (parseAuctionMailSubject(mail.subject, auction)) {

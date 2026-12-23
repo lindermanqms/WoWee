@@ -3105,6 +3105,23 @@ std::string GameHandler::getMapName(uint32_t mapId) const {
     return (it != mapNameCache_.end()) ? it->second : std::string{};
 }
 
+std::pair<std::string, std::string> GameHandler::getHolidayText(uint32_t holidayId) const {
+    auto* am = services_.assetManager;
+    if (!am || !am->isInitialized()) return {};
+    // 49 and 50 are the rows in HolidayNames and HolidayDescriptions.
+    const auto holidays = am->loadDBC("Holidays.dbc");
+    if (!holidays || !holidays->isLoaded() || holidays->getFieldCount() < 51) return {};
+    const int32_t row = holidays->findRecordById(holidayId);
+    if (row < 0) return {};
+    const auto text = [&](const char* file, uint32_t field) -> std::string {
+        const auto dbc = am->loadDBC(file);
+        if (!dbc || !dbc->isLoaded()) return {};
+        const int32_t at = dbc->findRecordById(holidays->getUInt32(static_cast<uint32_t>(row), field));
+        return at < 0 ? std::string{} : dbc->getString(static_cast<uint32_t>(at), 1);
+    };
+    return {text("HolidayNames.dbc", 49), text("HolidayDescriptions.dbc", 50)};
+}
+
 void GameHandler::sendOptOutOfLoot(bool optOut) {
     if (!isInWorld() || !getSocket()) return;
     // One uint32, one or zero. The server keeps the state and never sends it

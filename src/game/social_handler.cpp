@@ -3365,7 +3365,6 @@ void SocialHandler::handleLogoutResponse(network::Packet& packet) {
         if (data.instant) { owner_.addSystemChatMessage("Logging out..."); logoutCountdown_ = 0.0f; }
         else { owner_.addSystemChatMessage("Logging out in 20 seconds..."); logoutCountdown_ = 20.0f; }
         if (owner_.addonEventCallbackRef()) {
-            owner_.addonEventCallbackRef()("PLAYER_LOGOUT", {});
             // The timer the server just imposed, announced so the interface can
             // show it. UIParent answers PLAYER_CAMPING with the CAMP popup and
             // PLAYER_QUITING with QUIT, both of which count down and offer to

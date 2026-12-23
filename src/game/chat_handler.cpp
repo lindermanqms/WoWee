@@ -349,6 +349,10 @@ void ChatHandler::sendChatMessage(ChatType type, const std::string& message, con
     }
     owner_.getSocket()->send(packet);
 
+    // A server command is swallowed by the server and never said, so it is not
+    // shown as said. Two dots or more are speech, by the server's own rule.
+    if (message.size() > 1 && message[0] == '.' && message[1] != '.') return;
+
     // Add local echo so the player sees their own message immediately
     MessageChatData echo;
     echo.senderGuid = owner_.getPlayerGuid();

@@ -1289,6 +1289,7 @@ void QuestHandler::registerOpcodes(DispatchTable& table) {
             }
         }
         packet.skipAll();
+        owner_.fireAddonEvent("QUEST_QUERY_COMPLETE", {});
     };
 }
 

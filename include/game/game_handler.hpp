@@ -1324,6 +1324,10 @@ public:
         return nullptr;
     }
 
+    /// Asks for the finished quests again; QUEST_QUERY_COMPLETE says they came.
+    void queryQuestsCompleted();
+    /// A holiday's name and description, from Holidays.dbc; empty if unknown.
+    std::pair<std::string, std::string> getHolidayText(uint32_t holidayId) const;
     // Completed quests (populated from SMSG_QUERY_QUESTS_COMPLETED_RESPONSE)
     bool isQuestCompleted(uint32_t questId) const { return completedQuests_.count(questId) > 0; }
     const std::unordered_set<uint32_t>& getCompletedQuests() const { return completedQuests_; }
@@ -3393,6 +3397,8 @@ public:
     /// Returns true if the spell can be interrupted by abilities like Kick/Counterspell.
     /// False for spells with SPELL_ATTR_EX_NOT_INTERRUPTIBLE (attrEx bit 4 = 0x10).
     bool isSpellInterruptible(uint32_t spellId) const;
+    /// False for auras the buff bar leaves out, such as a stance.
+    bool isAuraShown(uint32_t spellId) const;
     /// True for a spell that is never cast - a talent's passive effect, a
     /// permanent aura. The spell book draws these without a cast border and
     /// refuses to put them on the action bar.

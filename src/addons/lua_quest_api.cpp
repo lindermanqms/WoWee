@@ -2907,6 +2907,10 @@ void registerQuestLuaAPI(lua_State* L) {
             }
             return 1;
         }},
+                {"QueryQuestsCompleted", [](lua_State* L) -> int {
+            if (auto* gh = getGameHandler(L)) gh->queryQuestsCompleted();
+            return 0;
+        }},
                 {"GetQuestLogTimeLeft",     lua_GetQuestLogTimeLeft},
                 {"IsCurrentQuestFailed",    lua_IsCurrentQuestFailed},
                 {"GetQuestLogRewardSpell",  lua_GetQuestLogRewardSpell},

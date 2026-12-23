@@ -4849,7 +4849,17 @@ void registerInventoryLuaAPI(lua_State* L) {
             const auto& inbox = gh->getMailInbox();
             if (index > static_cast<int>(inbox.size())) { return luaReturnNil(L); }
             const auto& mail = inbox[index - 1];
-            lua_pushstring(L, "Interface\\Icons\\INV_Letter_15"); // packageIcon
+            // packageIcon: what is inside, the first item or the money, and nil
+            // for a plain letter, which is what shows its stationery instead.
+            std::string package;
+            if (!mail.attachments.empty()) {
+                const auto* info = gh->getItemInfo(mail.attachments[0].itemId);
+                if (info && info->displayInfoId != 0) package = gh->getItemIconPath(info->displayInfoId);
+            } else if (mail.money > 0) {
+                package = "Interface\\Icons\\INV_Misc_Coin_01";
+            }
+            if (package.empty()) lua_pushnil(L);
+            else lua_pushstring(L, package.c_str());
             lua_pushstring(L, "Interface\\Icons\\INV_Letter_15"); // stationeryIcon
             // Through getMailSenderName, which is what turns a player's guid
             // into a name once the query comes back, and names the auction

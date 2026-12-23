@@ -1264,8 +1264,24 @@ static int lua_GetUnitSpeed(lua_State* L) {
         lua_pushnumber(L, 0);
         return 1;
     }
+    // What the unit is doing now, so nothing at a standstill; what it could do
+    // follows. ElvUI fades the world map by the first.
+    const uint32_t flags = gh->getMovementInfo().flags;
+    const auto has = [flags](game::MovementFlags f) { return (flags & static_cast<uint32_t>(f)) != 0; };
+    const bool back = has(game::MovementFlags::BACKWARD);
+    float speed = 0.0f;
+    if (back || has(game::MovementFlags::FORWARD) || has(game::MovementFlags::STRAFE_LEFT) ||
+        has(game::MovementFlags::STRAFE_RIGHT)) {
+        if (has(game::MovementFlags::FLYING)) speed = back ? gh->getServerFlightBackSpeed() : gh->getServerFlightSpeed();
+        else if (has(game::MovementFlags::SWIMMING)) speed = back ? gh->getServerSwimBackSpeed() : gh->getServerSwimSpeed();
+        else if (has(game::MovementFlags::WALKING)) speed = gh->getServerWalkSpeed();
+        else speed = back ? gh->getServerRunBackSpeed() : gh->getServerRunSpeed();
+    }
+    lua_pushnumber(L, speed);
     lua_pushnumber(L, gh->getServerRunSpeed());
-    return 1;
+    lua_pushnumber(L, gh->getServerFlightSpeed());
+    lua_pushnumber(L, gh->getServerSwimSpeed());
+    return 4;
 }
 
 // --- Container/Bag API ---

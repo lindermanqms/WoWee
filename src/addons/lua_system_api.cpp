@@ -1541,7 +1541,7 @@ static void applyCVarSideEffects(lua_State* L, const std::string& key,
         if (auto* tree = getWidgetTree(L)) {
             if (auto* mm = tree->findByName("Minimap")) {
                 const int z = std::atoi(value.c_str());
-                mm->zoomLevel = (z < 0) ? 0 : (z > 4 ? 4 : z);
+                mm->zoomLevel = (z < 0) ? 0 : (z > 5 ? 5 : z);
                 lua_getfield(L, LUA_REGISTRYINDEX, "wowee_lua_engine");
                 auto* engine = static_cast<LuaEngine*>(lua_touserdata(L, -1));
                 lua_pop(L, 1);
@@ -7526,22 +7526,23 @@ void registerSystemLuaAPI(lua_State* L) {
             }
             if (row.kind == wowee::game::CalendarEntryKind::Holiday) {
                 const auto& holiday = cal.holidays[row.index];
-                lua_pushstring(L, holiday.textureFilename.c_str());
+                const std::string name = gh->getHolidayText(holiday.id).first;
+                lua_pushstring(L, name.empty() ? holiday.textureFilename.c_str() : name.c_str());
                 lua_pushnumber(L, 0);              // hour
                 lua_pushnumber(L, 0);              // minute
                 lua_pushstring(L, "HOLIDAY");
                 // The one distinction the interface acts on: a holiday's name
                 // is drawn on its first day and its later days are skipped.
-                lua_pushstring(L, row.ongoing ? "ONGOING" : "START");
+                lua_pushstring(L, !row.ongoing ? "START" : row.sequenceDay == row.sequenceDays ? "END" : "ONGOING");
                 lua_pushnumber(L, 0);              // eventType
-                lua_pushnumber(L, static_cast<double>(holiday.id));  // texture
+                lua_pushstring(L, holiday.textureFilename.c_str());  // texture
                 lua_pushstring(L, "");             // modStatus
                 lua_pushnumber(L, 0);              // inviteStatus
                 lua_pushstring(L, "");             // invitedBy
                 lua_pushnumber(L, 0);              // difficulty
                 lua_pushnumber(L, 0);              // inviteType
-                lua_pushnil(L);                    // sequenceIndex
-                lua_pushnil(L);                    // numSequenceDays
+                lua_pushnumber(L, row.sequenceDay);   // sequenceIndex
+                lua_pushnumber(L, row.sequenceDays);  // numSequenceDays
                 lua_pushstring(L, "");             // difficultyName
                 return 15;
             }
@@ -7576,8 +7577,9 @@ void registerSystemLuaAPI(lua_State* L) {
             auto* gh = getGameHandler(L);
             if (!gh) return 0;
             const auto& holiday = gh->getCalendarData().holidays[row.index];
-            lua_pushstring(L, holiday.textureFilename.c_str());
-            lua_pushstring(L, "");
+            const auto [name, description] = gh->getHolidayText(holiday.id);
+            lua_pushstring(L, name.empty() ? holiday.textureFilename.c_str() : name.c_str());
+            lua_pushstring(L, description.c_str());
             lua_pushstring(L, holiday.textureFilename.c_str());
             return 3;
         }},

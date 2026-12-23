@@ -1043,16 +1043,7 @@ void GameHandler::handleLoginVerifyWorld(network::Packet& packet) {
         // Request completed quest IDs when the expansion supports it. Classic-like
         // opcode tables do not define this packet, and sending 0xFFFF during world
         // entry can desync the early session handshake.
-        if (socket) {
-            const uint16_t queryCompletedWire = wireOpcode(Opcode::CMSG_QUERY_QUESTS_COMPLETED);
-            if (queryCompletedWire != 0xFFFF) {
-                network::Packet cqcPkt(queryCompletedWire);
-                socket->send(cqcPkt);
-                LOG_INFO("Sent CMSG_QUERY_QUESTS_COMPLETED");
-            } else {
-                LOG_INFO("Skipping CMSG_QUERY_QUESTS_COMPLETED: opcode not mapped for current expansion");
-            }
-        }
+        queryQuestsCompleted();
 
         // Auto-request played time on login so the character Stats tab is
         // populated immediately without requiring /played.
@@ -4124,6 +4115,10 @@ uint8_t GameHandler::getSpellDispelType(uint32_t spellId) const {
     return 0;
 }
 
+bool GameHandler::isAuraShown(uint32_t spellId) const {
+    return !spellHandler_ || spellHandler_->isAuraShown(spellId);
+}
+
 bool GameHandler::isSpellInterruptible(uint32_t spellId) const {
     if (spellHandler_) return spellHandler_->isSpellInterruptible(spellId);
     return true;
@@ -4144,6 +4139,14 @@ const std::string& GameHandler::getSkillLineName(uint32_t skillLineId) const {
     return EMPTY_STRING;
 }
 
+
+void GameHandler::queryQuestsCompleted() {
+    if (!socket) return;
+    const uint16_t wire = wireOpcode(Opcode::CMSG_QUERY_QUESTS_COMPLETED);
+    if (wire == 0xFFFF) return;
+    network::Packet packet(wire);
+    socket->send(packet);
+}
 
 } // namespace game
 } // namespace wowee

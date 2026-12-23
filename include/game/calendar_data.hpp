@@ -205,6 +205,9 @@ struct CalendarDayEntry {
     /// whose sequenceType is "ONGOING" when drawing the day's list, so a
     /// week-long holiday draws its name once rather than seven times.
     bool ongoing = false;
+    /// Which day of the holiday this is, from one, and how many it has.
+    int sequenceDay = 1;
+    int sequenceDays = 1;
 };
 
 /**

@@ -1454,6 +1454,10 @@ const std::vector<SpellHandler::SpellBookTab>& SpellHandler::getSpellBookTabs() 
     std::vector<uint32_t> general;
 
     for (uint32_t spellId : knownSpells_) {
+        // SPELL_ATTR_DO_NOT_DISPLAY: the client's own workings - Opening,
+        // Closing, Defensive State (DND) - which the book never lists.
+        const auto info = owner_.spellNameCacheRef().find(spellId);
+        if (info != owner_.spellNameCacheRef().end() && (info->second.attr & 0x80u)) continue;
         auto slIt = owner_.spellToSkillLineRef().find(spellId);
         if (slIt != owner_.spellToSkillLineRef().end()) {
             uint32_t skillLineId = slIt->second;
@@ -3789,6 +3793,13 @@ uint8_t SpellHandler::getSpellDispelType(uint32_t spellId) const {
     loadSpellNameCache();
     auto it = owner_.spellNameCacheRef().find(spellId);
     return (it != owner_.spellNameCacheRef().end()) ? it->second.dispelType : 0;
+}
+
+bool SpellHandler::isAuraShown(uint32_t spellId) const {
+    loadSpellNameCache();
+    auto it = owner_.spellNameCacheRef().find(spellId);
+    if (it == owner_.spellNameCacheRef().end()) return true;
+    return (it->second.attrEx & 0x10000000u) == 0 && (it->second.attr & 0x80u) == 0;
 }
 
 bool SpellHandler::isSpellInterruptible(uint32_t spellId) const {

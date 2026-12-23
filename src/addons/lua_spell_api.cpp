@@ -185,7 +185,11 @@ static int lua_UnitAura(lua_State* L, bool wantBuff) {
     auto* gh = getGameHandler(L);
     if (!gh) { return luaReturnNil(L); }
     const char* uid = luaL_optstring(L, 1, "player");
-    int index = static_cast<int>(luaL_optnumber(L, 2, 1));
+    // By position, or by name with the rank between it and the filter.
+    std::string wantedName;
+    int index = 1;
+    if (lua_type(L, 2) == LUA_TSTRING && !lua_isnumber(L, 2)) wantedName = lua_tostring(L, 2);
+    else index = static_cast<int>(luaL_optnumber(L, 2, 1));
     if (index < 1) { return luaReturnNil(L); }
 
     std::string uidStr(uid);
@@ -205,13 +209,10 @@ static int lua_UnitAura(lua_State* L, bool wantBuff) {
     // counts into the filtered list, so the test has to come before the count
     // - filtering after it would answer the wrong aura for every index past
     // the first one skipped.
-    const char* filterArg = luaL_optstring(L, 3, "");
-    bool dispellableOnly = false;
-    if (!wantBuff && filterArg) {
-        std::string f(filterArg);
-        for (char& c : f) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        dispellableOnly = f.find("RAID") != std::string::npos;
-    }
+    std::string filter(luaL_optstring(L, wantedName.empty() ? 3 : 4, ""));
+    for (char& c : filter) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    const bool dispellableOnly = !wantBuff && filter.find("RAID") != std::string::npos;
+    const bool ownOnly = filter.find("PLAYER") != std::string::npos;
     const uint8_t playerClass = gh->getPlayerClass();
 
     // Filter to buffs or debuffs and find the Nth one
@@ -224,6 +225,9 @@ static int lua_UnitAura(lua_State* L, bool wantBuff) {
             !classCanDispel(playerClass, gh->getSpellDispelType(aura.spellId))) {
             continue;
         }
+        if (ownOnly && aura.casterGuid != gh->getPlayerGuid()) continue;
+        if (!gh->isAuraShown(aura.spellId)) continue;
+        if (!wantedName.empty() && gh->getSpellName(aura.spellId) != wantedName) continue;
         found++;
         if (found == index) {
             // Return: name, rank, icon, count, debuffType, duration, expirationTime, ...spellId
@@ -431,7 +435,8 @@ static int lua_UnitDebuff(lua_State* L) { return lua_UnitAura(L, false); }
 // filter: "HELPFUL" = buffs, "HARMFUL" = debuffs, "PLAYER" = cast by player,
 //         "HELPFUL|PLAYER" = buffs cast by player, etc.
 static int lua_UnitAuraGeneric(lua_State* L) {
-    const char* filter = luaL_optstring(L, 3, "HELPFUL");
+    const bool byName = lua_type(L, 2) == LUA_TSTRING && !lua_isnumber(L, 2);
+    const char* filter = luaL_optstring(L, byName ? 4 : 3, "HELPFUL");
     std::string f(filter ? filter : "HELPFUL");
     for (char& c : f) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     bool wantBuff = (f.find("HARMFUL") == std::string::npos);
@@ -881,6 +886,25 @@ static int lua_TargetUnit(lua_State* L) {
     return 0;
 }
 
+// InteractUnit(unit) - what a right click on the unit does: loot it, talk to it
+// or attack it. Answers whether there was a unit to act on.
+static int lua_InteractUnit(lua_State* L) {
+    auto* gh = getGameHandler(L);
+    if (!gh) return 0;
+    std::string uid(luaL_checkstring(L, 1));
+    toLowerInPlace(uid);
+    const uint64_t guid = resolveUnitGuid(gh, uid);
+    const auto entity = guid != 0 ? gh->getEntityManager().getEntity(guid) : nullptr;
+    if (!entity || entity->getType() != game::ObjectType::UNIT) return 0;
+    const auto unit = std::static_pointer_cast<game::Unit>(entity);
+    gh->setTarget(guid);
+    if (unit->getHealth() == 0 && unit->getMaxHealth() > 0) gh->lootTarget(guid);
+    else if (unit->isHostile())                              gh->startAutoAttack(guid);
+    else                                                     gh->interactWithNpc(guid);
+    lua_pushnumber(L, 1);
+    return 1;
+}
+
 // ClearTarget() - clear current target. Answers whether there was one, which
 // ToggleGameMenu reads to stop there instead of also opening the game menu.
 static int lua_ClearTarget(lua_State* L) {
@@ -1281,6 +1305,7 @@ void registerSpellLuaAPI(lua_State* L) {
                 {"CancelUnitBuff",      lua_CancelUnitBuff},
                 {"HasTarget",         lua_HasTarget},
                 {"TargetUnit",        lua_TargetUnit},
+                {"InteractUnit",      lua_InteractUnit},
                 {"ClearTarget",       lua_ClearTarget},
                 {"FocusUnit",         lua_FocusUnit},
                 {"ClearFocus",        lua_ClearFocus},
