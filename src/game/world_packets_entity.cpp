@@ -1035,16 +1035,9 @@ bool InitialSpellsParser::parse(network::Packet& packet, InitialSpellsData& data
     data.talentSpec = packet.readUInt8();
     uint16_t spellCount = packet.readUInt16();
 
-    // Cap spell count to prevent excessive iteration.
-    // WotLK characters with all ranks, mounts, professions, and racials can
-    // know 400-600 spells; 1024 covers all practical cases with headroom.
-    constexpr uint16_t kMaxSpells = 1024;
-    if (spellCount > kMaxSpells) {
-        LOG_WARNING("SMSG_INITIAL_SPELLS: spellCount=", spellCount, " exceeds max ", kMaxSpells,
-                    ", capping");
-        spellCount = kMaxSpells;
-    }
-
+    // No cap here: every recipe is a spell, so a crafter passes a thousand, and
+    // stopping short reads the leftover spells as cooldowns. The loop below
+    // already ends with the packet.
     LOG_DEBUG("SMSG_INITIAL_SPELLS: spellCount=", spellCount,
               vanillaFormat ? " (uint16 spell format)" : " (uint32 spell format)");
 
