@@ -407,17 +407,15 @@ static int lua_UnitIsTapped(lua_State* L) {
     return 1;
 }
 
-// UnitIsTappedByPlayer(unit) - true if tapped by the local player (can loot)
+// UnitIsTappedByPlayer(unit) - true if tapped by the local player
 static int lua_UnitIsTappedByPlayer(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "target");
     auto* unit = resolveUnit(L, uid);
     if (!unit) { return luaReturnFalse(L); }
-    uint32_t df = unit->getDynamicFlags();
-    // Tapped by player: has TAPPED flag but also LOOTABLE or TAPPED_BY_ALL
-    bool tapped = (df & 0x0004) != 0;
-    bool lootable = (df & 0x0001) != 0;
-    bool sharedTag = (df & 0x0008) != 0;
-    lua_pushboolean(L, tapped && (lootable || sharedTag));
+    // UNIT_DYNFLAG_TAPPED_BY_PLAYER (0x0008) is set while the mob is alive as
+    // well as after it dies; requiring LOOTABLE (0x0001) reported false for
+    // every living mob tagged by the player.
+    lua_pushboolean(L, (unit->getDynamicFlags() & game::UNIT_DYNFLAG_TAPPED_BY_PLAYER) != 0);
     return 1;
 }
 
