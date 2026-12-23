@@ -304,6 +304,49 @@ inline uint32_t resolveHighestKnownRank(
     return best != 0 ? best : spellId;
 }
 
+// ---------------------------------------------------------------------------
+// Shaman MultiCast (totem bar) slot math and spell identity (WotLK 3.3.5a).
+// From interface/framexml/actionbutton.lua, constants.lua, and
+// multicastactionbarframe.lua:
+//   NUM_ACTIONBAR_PAGES = 6, NUM_ACTIONBAR_BUTTONS = 12
+//   page = NUM_ACTIONBAR_PAGES + GetMultiCastBarOffset() = 6 + 6 = 12
+//   actionId = id + (page - 1) * 12 = id + 132  (slots 133..144, 1-based)
+// ---------------------------------------------------------------------------
+
+inline constexpr int kMultiCastBarOffset = 6;
+inline constexpr int kMultiCastSlotsPerPage = 4;
+inline constexpr int kMultiCastPages = 3;
+inline constexpr int kMultiCastFirstAction = 133;  // 1-based
+inline constexpr int kMultiCastLastAction =
+    kMultiCastFirstAction + kMultiCastSlotsPerPage * kMultiCastPages - 1;  // 144
+
+inline bool isMultiCastAction(int actionId) {
+    return actionId >= kMultiCastFirstAction && actionId <= kMultiCastLastAction;
+}
+
+/// Maps either a relative MultiCast button id (1..12, as passed to
+/// GetMultiCastTotemSpells) or a full action slot id (133..144, as passed to
+/// SetMultiCastSpell) to its totem element slot (1..4). Returns 0 otherwise.
+inline int multiCastTotemSlot(int actionId) {
+    if (actionId >= 1 && actionId <= kMultiCastSlotsPerPage * kMultiCastPages) {
+        return (actionId - 1) % kMultiCastSlotsPerPage + 1;
+    }
+    if (isMultiCastAction(actionId)) {
+        return (actionId - kMultiCastFirstAction) % kMultiCastSlotsPerPage + 1;
+    }
+    return 0;
+}
+
+inline int multiCastBarOffsetForExpansion(bool isWotlk) {
+    return isWotlk ? kMultiCastBarOffset : 0;
+}
+
+/// Call of the Elements (66842), Call of the Ancestors (66843),
+/// Call of the Spirits (66844), and Totemic Recall (36936) from constants.lua.
+inline bool isMultiCastSummonOrRecallSpell(uint32_t spellId) {
+    return spellId == 66842 || spellId == 66843 || spellId == 66844 || spellId == 36936;
+}
+
 } // namespace spellclass
 } // namespace game
 } // namespace wowee

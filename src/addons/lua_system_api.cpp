@@ -6463,10 +6463,14 @@ void registerSystemLuaAPI(lua_State* L) {
                 // Time left on a loot roll that is not running, which
                 // GroupLootFrame compares against a bar range at once.
                 {"GetNumDungeonMapLevels",   lua_ReturnZero},
-                // Bar offsets, added to a page number the line they
-                // are read on. No bonus or multi-cast bar is showing,
-                // and that is zero rather than nothing.
-                {"GetMultiCastBarOffset",    lua_ReturnZero},
+                // Offset added to NUM_ACTIONBAR_PAGES (6) in actionbutton.lua
+                // to map MultiCast buttons 1..12 onto action slots 133..144.
+                {"GetMultiCastBarOffset", [](lua_State* L) -> int {
+            lua_pushnumber(L, static_cast<double>(
+                game::spellclass::multiCastBarOffsetForExpansion(
+                    expansionLevelZeroBased(L) >= 2)));
+            return 1;
+        }},
                 // Which extra action bar the current form or stance uses.
                 // actionbutton.lua adds it to NUM_ACTIONBAR_PAGES to pick the
                 // page a bonus button reads from, so a flat zero left a druid
