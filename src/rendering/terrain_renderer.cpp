@@ -403,6 +403,7 @@ bool TerrainRenderer::loadTerrain(const pipeline::TerrainMesh& mesh,
             }
 
             registerRtChunk(gpuChunk, chunk);
+            chunkSpheres_.clear();
             chunks.push_back(gpuChunk);
         }
     }
@@ -476,6 +477,7 @@ bool TerrainRenderer::loadTerrainIncremental(const pipeline::TerrainMesh& mesh,
         }
 
         registerRtChunk(gpuChunk, chunk);
+        chunkSpheres_.clear();
         chunks.push_back(gpuChunk);
         uploaded++;
     }
@@ -962,21 +964,20 @@ void TerrainRenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, c
         megaBuffersBound = true;
     }
 
-    for (const auto& chunk : chunks) {
-        if (!chunk.isValid() || !chunk.materialSet) continue;
-
-        float dx = chunk.boundingSphereCenter.x - camPos.x;
-        float dy = chunk.boundingSphereCenter.y - camPos.y;
+    const auto& spheres = chunkSpheres();
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        const glm::vec4& sphere = spheres[i];
+        float dx = sphere.x - camPos.x;
+        float dy = sphere.y - camPos.y;
         float distSq = dx * dx + dy * dy;
-        if (distSq > maxTerrainDistSq) {
+        if (distSq > maxTerrainDistSq ||
+            (frustumCullingEnabled && !frustum.intersectsSphere(glm::vec3(sphere), sphere.w))) {
             culledChunks++;
             continue;
         }
 
-        if (frustumCullingEnabled && !isChunkVisible(chunk, frustum)) {
-            culledChunks++;
-            continue;
-        }
+        const auto& chunk = chunks[i];
+        if (!chunk.isValid() || !chunk.materialSet) continue;
 
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout,
                                  1, 1, &chunk.materialSet, 0, nullptr);
@@ -1072,6 +1073,15 @@ bool TerrainRenderer::initializeShadow(VkRenderPass shadowRenderPass) {
     return true;
 }
 
+const std::vector<glm::vec4>& TerrainRenderer::chunkSpheres() {
+    if (chunkSpheres_.size() != chunks.size()) {
+        chunkSpheres_.clear();
+        chunkSpheres_.reserve(chunks.size());
+        for (const auto& c : chunks) chunkSpheres_.emplace_back(c.boundingSphereCenter, c.boundingSphereRadius);
+    }
+    return chunkSpheres_;
+}
+
 void TerrainRenderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMatrix,
                                     const glm::vec3& shadowCenter, float shadowRadius) {
     if (!shadowPipeline_ || !shadowParams_.set) return;
@@ -1119,16 +1129,18 @@ void TerrainRenderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSp
                                                lightSpaceMatrix[2][1]));
 
     uint32_t shadowChunksDrawn = 0;
-    for (const auto& chunk : chunks) {
-        if (!chunk.isValid()) continue;
-
-        const glm::vec4 ls = lightSpaceMatrix * glm::vec4(chunk.boundingSphereCenter, 1.0f);
-        if (std::abs(ls.x) > 1.0f + chunk.boundingSphereRadius * scaleX ||
-            std::abs(ls.y) > 1.0f + chunk.boundingSphereRadius * scaleY) {
+    const auto& spheres = chunkSpheres();
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        const glm::vec4& sphere = spheres[i];
+        const glm::vec4 ls = lightSpaceMatrix * glm::vec4(glm::vec3(sphere), 1.0f);
+        if (std::abs(ls.x) > 1.0f + sphere.w * scaleX || std::abs(ls.y) > 1.0f + sphere.w * scaleY) {
             continue;
         }
         // Depth grows away from the light in either depth convention.
-        if (ls.z > centreLs.z + (shadowRadius + chunk.boundingSphereRadius) * scaleZ) continue;
+        if (ls.z > centreLs.z + (shadowRadius + sphere.w) * scaleZ) continue;
+
+        const auto& chunk = chunks[i];
+        if (!chunk.isValid()) continue;
         ++shadowChunksDrawn;
 
         if (useMegaShadow && chunk.megaBaseVertex >= 0) {
@@ -1167,6 +1179,7 @@ void TerrainRenderer::removeTile(int tileX, int tileY) {
     while (it != chunks.end()) {
         if (it->tileX == tileX && it->tileY == tileY) {
             destroyChunkGPU(*it);
+            chunkSpheres_.clear();
             it = chunks.erase(it);
             removed++;
         } else {
@@ -1184,6 +1197,7 @@ void TerrainRenderer::clear() {
     for (auto& chunk : chunks) {
         destroyChunkGPU(chunk);
     }
+    chunkSpheres_.clear();
     chunks.clear();
     renderedChunks = 0;
     // No chunk is holding anything now, so nothing needs protecting from the

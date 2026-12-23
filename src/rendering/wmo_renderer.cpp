@@ -1769,6 +1769,16 @@ void WMORenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const
                 continue;
             }
 
+            // Off the screen. A city was drawn whole, streets behind the camera
+            // included: 18,000 draws a frame from the woods outside Stormwind.
+            // The margin is for banners, which the vertex shader swings past
+            // the box they were measured at rest.
+            if (frustumCulling && gi < instance.worldGroupBounds.size()) {
+                constexpr float kSwing = 2.0f;
+                const auto& [boxMin, boxMax] = instance.worldGroupBounds[gi];
+                if (!frustum.intersectsAABB(boxMin - kSwing, boxMax + kSwing)) continue;
+            }
+
             // The distance test used to run whether distanceCulling was set or
             // not - the flag only chose between two distances - so turning that
             // flag off never stopped anything past viewDistance_ disappearing.

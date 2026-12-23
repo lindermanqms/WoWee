@@ -274,6 +274,8 @@ void M2Renderer::removeInstance(uint32_t instanceId) {
 
     destroyInstanceBones(inst, /*defer=*/true);
 
+    forgetNearIndex(idx);
+
     // Swap-remove: move last element to the hole and pop_back to avoid O(n) shift
     instanceIndexById.erase(instanceId);
     if (idx < instances.size() - 1) {
@@ -284,11 +286,6 @@ void M2Renderer::removeInstance(uint32_t instanceId) {
     } else {
         instances.pop_back();
     }
-
-    // Rebuild the lightweight auxiliary index vectors (smoke, portal, etc.)
-    // These are small vectors of indices that are rebuilt cheaply.
-    nearSetDirty_ = true;
-    ++nearSetGeneration_;
 }
 
 void M2Renderer::setInstanceIsGameObject(uint32_t instanceId, bool isGameObject) {
@@ -313,26 +310,10 @@ void M2Renderer::setSkipWallCollision(uint32_t instanceId, bool skip) {
 }
 
 void M2Renderer::removeInstances(const std::vector<uint32_t>& instanceIds) {
-    if (instanceIds.empty() || instances.empty()) {
-        return;
-    }
-
-    std::unordered_set<uint32_t> toRemove(instanceIds.begin(), instanceIds.end());
-    const size_t oldSize = instances.size();
-    for (auto& inst : instances) {
-        if (toRemove.count(inst.id)) {
-            destroyInstanceBones(inst, /*defer=*/true);
-        }
-    }
-    instances.erase(std::remove_if(instances.begin(), instances.end(),
-                   [&toRemove](const M2Instance& inst) {
-                       return toRemove.find(inst.id) != toRemove.end();
-                   }),
-                   instances.end());
-
-    if (instances.size() != oldSize) {
-        rebuildSpatialIndex();
-    }
+    // One at a time: each takes itself out of the indices, so the cost follows
+    // what leaves. Rebuilding them afterwards followed everything that stays,
+    // and with a city loaded that stopped the game for 170 ms per terrain tile.
+    for (const uint32_t id : instanceIds) removeInstance(id);
 }
 
 void M2Renderer::clear() {
@@ -488,13 +469,7 @@ void M2Renderer::cacheModelFlags(M2Instance& instance, const M2ModelGPU& model) 
 }
 
 void M2Renderer::clearKindIndices() {
-    nearIndices_.clear();
-    smokeInstanceIndices_.clear();
-    portalInstanceIndices_.clear();
-    animatedInstanceIndices_.clear();
-    particleOnlyInstanceIndices_.clear();
-    particleInstanceIndices_.clear();
-    lightInstanceIndices_.clear();
+    forEachKindList([](auto& list) { list.clear(); });
 }
 
 void M2Renderer::fileKindIndices(const M2Instance& instance, size_t idx) {

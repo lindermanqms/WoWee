@@ -303,6 +303,14 @@ struct M2Instance {
     float cachedVisualRadius = 0.0f;               // transformed visual-bounds half diagonal
     const M2ModelGPU* cachedModel = nullptr;  // Avoid per-frame hash lookups
 
+    // The clock sits with the cull fields: the loops over the near set read
+    // both, and an instance is a dozen cache lines long.
+    float animTime = 0.0f;       // Current animation time (ms)
+    float globalSequenceTime = 0.0f; // Independent clock for global animation tracks
+    float animSpeed = 1.0f;      // Animation playback speed
+    int currentSequenceIndex = 0;// Index into sequences array
+    float animDuration = 0.0f;   // Duration of current animation (ms)
+
     // ── The rest ───────────────────────────────────────────────────────────
     glm::vec3 rotation;  // Euler angles in degrees
     glm::mat4 modelMatrix;
@@ -314,11 +322,6 @@ struct M2Instance {
     glm::vec3 worldBoundsMax;
 
     // Animation state
-    float animTime = 0.0f;       // Current animation time (ms)
-    float globalSequenceTime = 0.0f; // Independent clock for global animation tracks
-    float animSpeed = 1.0f;      // Animation playback speed
-    int currentSequenceIndex = 0;// Index into sequences array
-    float animDuration = 0.0f;   // Duration of current animation (ms)
     std::vector<glm::mat4> boneMatrices;
 
     // Idle variation state
@@ -1198,6 +1201,27 @@ private:
     void rebuildNearSet(const glm::vec3& camPos);
     /// Note that an instance was moved by its owner, which keeps it in the set.
     void noteInstanceMoved(M2Instance& inst);
+    /// Ask memory for an instance the loop will reach shortly. The near ones
+    /// are scattered among a city's 170,000, so every step was a cache miss.
+    void prefetchInstance(const std::vector<uint32_t>& list, size_t at) const {
+#if defined(__GNUC__)
+        if (at + 12 >= list.size() || list[at + 12] >= instances.size()) return;
+        const auto* line = reinterpret_cast<const char*>(&instances[list[at + 12]]);
+        __builtin_prefetch(line);
+        __builtin_prefetch(line + 64);
+#endif
+    }
+    /// Take the instance at `idx` out of every list before removeInstance does.
+    void forgetNearIndex(size_t idx);
+    template <typename F> void forEachKindList(F&& f) {
+        f(nearIndices_);
+        f(smokeInstanceIndices_);
+        f(portalInstanceIndices_);
+        f(animatedInstanceIndices_);
+        f(particleOnlyInstanceIndices_);
+        f(particleInstanceIndices_);
+        f(lightInstanceIndices_);
+    }
     /// The same idea for shadow casters, measured in light space: a tree too
     /// far off to be drawn still throws a shadow into view at a low sun.
     void refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float shadowRadius);
@@ -1210,6 +1234,10 @@ private:
     float nearSetViewDist_ = 0.0f;
     float nearSetGroundDist_ = 0.0f;
     bool nearSetDirty_ = true;
+    /// What is created goes in unasked. A tile streaming in brings thousands,
+    /// most of them far off, so past this many the set is built again.
+    static constexpr size_t kNearSetUnsorted = 1024;
+    size_t nearSetAdded_ = 0;
     uint64_t nearSetGeneration_ = 0;     ///< bumped whenever array positions change
     std::vector<uint32_t> shadowNearIndices_;
     glm::mat4 shadowNearMatrix_{0.0f};

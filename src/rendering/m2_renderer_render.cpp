@@ -183,6 +183,7 @@ uint32_t M2Renderer::createInstance(uint32_t modelId, const glm::vec3& position,
     instances.push_back(instance);
     size_t idx = instances.size() - 1;
     instances[idx].inNearSet = true;
+    if (++nearSetAdded_ > kNearSetUnsorted) nearSetDirty_ = true;
     fileKindIndices(instances[idx], idx);
     instanceIndexById[instance.id] = idx;
     insertBounds(spatialGrid, instance.worldBoundsMin, instance.worldBoundsMax, instance.id);
@@ -265,6 +266,7 @@ uint32_t M2Renderer::createInstanceWithMatrix(uint32_t modelId, const glm::mat4&
     instances.push_back(instance);
     size_t idx = instances.size() - 1;
     instances[idx].inNearSet = true;
+    if (++nearSetAdded_ > kNearSetUnsorted) nearSetDirty_ = true;
     fileKindIndices(instances[idx], idx);
     instanceIndexById[instance.id] = idx;
     insertBounds(spatialGrid, instance.worldBoundsMin, instance.worldBoundsMax, instance.id);
@@ -396,7 +398,9 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
     // waterfall with no bones of its own scrolled once after it loaded and
     // then stood still, and one with emitters - wrapped at a fixed 3.3 s
     // below, whatever its sequence - stopped for the rest of each lap.
-    for (const uint32_t nearIdx : nearIndices_) {
+    for (size_t n = 0; n < nearIndices_.size(); ++n) {
+        prefetchInstance(nearIndices_, n);
+        const uint32_t nearIdx = nearIndices_[n];
         if (nearIdx >= instances.size()) continue;
         auto& instance = instances[nearIdx];
         instance.animTime += dtMs;
@@ -905,6 +909,7 @@ void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, c
         const float viewDistance = cappedViewDistance();
         const auto upload = [&](uint32_t begin, uint32_t end) {
         for (uint32_t i = begin; i < end; i++) {
+            prefetchInstance(nearIndices_, i);
             const auto& inst = instances[nearIndices_[i]];
             if (submittedIds) submittedIds[i] = inst.id;
             if (!input) continue;
@@ -1074,6 +1079,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
     if (gpuCullAvailable) {
         const auto& ids = cullReadableIds_[frameIndex < 2 ? frameIndex : 0];
         for (size_t k = 0; k < ids.size(); ++k) {
+            prefetchInstance(nearIndices_, k);
             // Fast path: with no churn since that dispatch the ordering still
             // matches, so skip the hash lookup.
             M2Instance* inst = nullptr;
@@ -1175,6 +1181,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         out.opaque.reserve((end - begin) / 3);
         out.transparent.reserve((end - begin) / 12);
         for (uint32_t slot = begin; slot < end; ++slot) {
+            prefetchInstance(nearIndices_, slot);
             const uint32_t i = nearIndices_[slot];
             if (i >= instances.size()) continue;
             const auto& instance = instances[i];
@@ -2439,7 +2446,9 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
     shadowCasters_[0].clear();
     shadowCasters_[1].clear();
     refreshShadowNearSet(lightSpaceMatrix, shadowRadius);
-    for (const uint32_t i : shadowNearIndices_) {
+    for (size_t n = 0; n < shadowNearIndices_.size(); ++n) {
+        prefetchInstance(shadowNearIndices_, n);
+        const uint32_t i = shadowNearIndices_[n];
         const auto& instance = instances[i];
         if (!instance.cachedIsValid || instance.cachedIsSmoke ||
             instance.cachedIsInvisibleTrap) continue;

@@ -30,7 +30,40 @@ void M2Renderer::noteInstanceMoved(M2Instance& inst) {
     inst.moved = true;
     // Marked rather than filed: the update worker may be walking the lists.
     if (!inst.inNearSet) nearSetDirty_ = true;
-    shadowNearGeneration_ = ~0ull;
+    // The shadow list is read on this thread alone, so it can be filed there.
+    const auto idx = static_cast<size_t>(&inst - instances.data());
+    if (idx < shadowNearCount_ &&
+        std::ranges::find(shadowNearIndices_, static_cast<uint32_t>(idx)) == shadowNearIndices_.end()) {
+        shadowNearIndices_.push_back(static_cast<uint32_t>(idx));
+    }
+}
+
+void M2Renderer::forgetNearIndex(size_t idx) {
+    // removeInstance has the last instance take the hole. Every spell effect
+    // that ends comes through here, and starting both sets over walked all of
+    // a city's instances twice, 7 ms each time.
+    const auto hole = static_cast<uint32_t>(idx);
+    const auto last = static_cast<uint32_t>(instances.size() - 1);
+    const auto patch = [&](auto& list) {
+        // The back takes its place, so the slots the GPU's verdicts were
+        // written for stay where they are.
+        if (const auto it = std::ranges::find(list, hole); it != list.end()) {
+            *it = list.back();
+            list.pop_back();
+        }
+        if (hole != last) std::ranges::replace(list, last, hole);
+    };
+    forEachKindList(patch);
+    if (hole < shadowNearCount_) {
+        if (last < shadowNearCount_) {
+            patch(shadowNearIndices_);
+            --shadowNearCount_;
+        } else {
+            // One not looked at yet lands among those that were. Kept unasked.
+            std::erase(shadowNearIndices_, hole);
+            shadowNearIndices_.push_back(hole);
+        }
+    }
 }
 
 void M2Renderer::refreshNearSet(const glm::vec3& camPos) {
@@ -53,6 +86,7 @@ void M2Renderer::rebuildNearSet(const glm::vec3& camPos) {
     nearSetViewDist_ = cappedViewDistance();
     nearSetGroundDist_ = groundDetailMaxDistance_;
     nearSetDirty_ = false;
+    nearSetAdded_ = 0;
 
     clearKindIndices();
     const bool keepAll = instances.size() < kNearSetWorthwhile || skyMode_ || forceNoCull_;

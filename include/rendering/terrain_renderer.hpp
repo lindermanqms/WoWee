@@ -227,6 +227,11 @@ private:
     // Loaded terrain chunks
     std::vector<TerrainChunkGPU> chunks;
 
+    /// Each chunk's centre and radius, packed for the two passes that ask it of
+    /// all forty thousand every frame. Emptied by whatever changes `chunks`.
+    std::vector<glm::vec4> chunkSpheres_;
+    const std::vector<glm::vec4>& chunkSpheres();
+
     // Texture cache (path -> VkTexture)
     struct TextureCacheEntry {
         std::unique_ptr<VkTexture> texture;

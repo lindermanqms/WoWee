@@ -2599,8 +2599,10 @@ bool M2Renderer::loadModel(const pipeline::M2Model& model, uint32_t modelId) {
     }
 
     registerRtModel(gpuModel, model);
+    // Instances keep pointing at their model: a rehash moves no element of an
+    // unordered_map. Marking the spatial index stale here rebuilt it whole for
+    // every spell effect or weapon seen first, 95 ms with a city loaded.
     models[modelId] = std::move(gpuModel);
-    spatialIndexDirty_ = true;  // Map may have rehashed - refresh cachedModel pointers
 
     LOG_DEBUG("Loaded M2 model: ", model.name, " (", models[modelId].vertexCount, " vertices, ",
               models[modelId].indexCount / 3, " triangles, ", models[modelId].batches.size(), " batches)");

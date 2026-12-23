@@ -312,6 +312,15 @@ void EntitySpawner::processCreatureSpawnQueue(bool unlimited) {
         if (!creatureLookupsBuilt_) return;
     }
 
+    // Dressing a creature uploads its skins, and outside a batch each upload
+    // waits for the graphics card: a 15 ms stall as somebody came into view.
+    auto* uploadCtx = renderer_ ? renderer_->getVkContext() : nullptr;
+    if (uploadCtx) uploadCtx->beginUploadBatch();
+    struct BatchGuard {
+        rendering::VkContext* ctx;
+        ~BatchGuard() { if (ctx) ctx->endUploadBatch(); }
+    } batchGuard{uploadCtx};
+
     int processed = 0;
     int asyncLaunched = 0;
     size_t rotationsLeft = pendingCreatureSpawns_.size();
