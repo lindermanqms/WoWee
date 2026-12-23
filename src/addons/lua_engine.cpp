@@ -3492,6 +3492,32 @@ static void fireOnShowNow(lua_State* L, int frameIndex, wowee::ui::Widget* w) {
     w->onShowFired = true;
 }
 
+/// The frames below one that has just come back, told again.
+///
+/// Only those already announced as visible. A parent hidden and shown between
+/// two passes ends where it began, so the deferred pass has nothing to say
+/// about its children, and a group header that lost its layout while the
+/// parent was down never drew it again. The rest are the pass's to announce.
+static void fireOnShowBelow(lua_State* L, wowee::ui::WidgetTree& tree, uint32_t parentId) {
+    const auto* parent = tree.get(parentId);
+    if (!parent) return;
+    const auto children = parent->children;  // a handler may add to it
+    for (const uint32_t id : children) {
+        auto* w = tree.get(id);
+        if (!w || !w->shown) continue;
+        if (w->reportedVisible || w->onShowFired) {
+            lua_getglobal(L, "__WoweeFramesByWid");
+            if (lua_istable(L, -1)) {
+                lua_rawgeti(L, -1, static_cast<int>(id));
+                if (lua_istable(L, -1)) fireOnShowNow(L, -1, w);
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+        fireOnShowBelow(L, tree, id);
+    }
+}
+
 int lua_Region_Show(lua_State* L) {
     auto* w = widgetOf(L, 1);
     bool becameShown = false;
@@ -3532,6 +3558,11 @@ int lua_Region_Show(lua_State* L) {
     // Show is the only thing that happened since the last pass.
     if (w && becameShown && w->shownToggles <= 1 && ancestorsShown(L, w)) {
         fireOnShowNow(L, 1, w);
+        if (auto* tree = wowee::addons::getWidgetTree(L)) fireOnShowBelow(L, *tree, w->id);
+    } else if (w && becameShown) {
+        // Left to the pass, which must not take an earlier Show's OnShow for
+        // this one: ElvUI rebuilds a header between the two while it loads.
+        w->onShowFired = false;
     }
     return 0;
 }
@@ -6280,9 +6311,12 @@ void LuaEngine::registerCoreAPI() {
 
     // Defined with the other edit-box bindings further down; declared here
     // because the table below refers to them first.
+    int lua_GetCurrentKeyBoardFocus(lua_State* L);
     int lua_EditBox_SetFocus(lua_State* L);
     int lua_EditBox_ClearFocus(lua_State* L);
     int lua_EditBox_HasFocus(lua_State* L);
+    lua_pushcfunction(L_, lua_GetCurrentKeyBoardFocus);
+    lua_setglobal(L_, "GetCurrentKeyBoardFocus");
 
     static const struct luaL_Reg frameMethods[] = {
         {"RegisterEvent",   lua_Frame_RegisterEvent},
@@ -7000,7 +7034,18 @@ void LuaEngine::registerCoreAPI() {
         "            self[key] = made\n"
         "            return\n"
         "        end\n"
-        "        if type(tex) == 'table' then __WoweeSetButtonArt(tex, slot) end\n"
+        // The texture it replaces stops being the button's art, so it stops
+        // drawing: the small money frames hand each coin a smaller picture and
+        // drew both. Shown again if it is ever handed back.
+        "        if type(tex) == 'table' then\n"
+        "            local existing = self[key]\n"
+        "            if type(existing) == 'table' and existing ~= tex then\n"
+        "                existing.__retiredArt = true\n"
+        "                existing:Hide()\n"
+        "            end\n"
+        "            if tex.__retiredArt then tex.__retiredArt = nil tex:Show() end\n"
+        "            __WoweeSetButtonArt(tex, slot)\n"
+        "        end\n"
         // Nothing, which is how a button is emptied - SendMailFrame_Update
         // hands SetNormalTexture the texture GetSendMailItem answered, and that
         // is nil for a slot with nothing on it. Dropping the reference alone
@@ -10514,6 +10559,15 @@ LuaEngine* engineFrom(lua_State* L) {
 }
 
 }  // namespace
+
+// GetCurrentKeyBoardFocus() → the edit box being typed into, or nil.
+int lua_GetCurrentKeyBoardFocus(lua_State* L) {
+    auto* e = engineFrom(L);
+    lua_getglobal(L, "__WoweeFramesByWid");
+    if (!e || !lua_istable(L, -1)) return luaReturnNil(L);
+    lua_rawgeti(L, -1, static_cast<int>(e->focusedWidget()));
+    return 1;
+}
 
 int lua_EditBox_SetFocus(lua_State* L) {
     if (auto* e = engineFrom(L)) e->setEditFocus(widgetIdOf(L, 1));

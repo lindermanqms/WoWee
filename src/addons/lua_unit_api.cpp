@@ -190,8 +190,15 @@ static int lua_UnitExists(lua_State* L) {
         auto* gh = getGameHandler(L);
         std::string uidStr(uid);
         toLowerInPlace(uidStr);
-        uint64_t guid = gh ? resolveUnitGuid(gh, uidStr) : 0;
-        lua_pushboolean(L, guid != 0 && findPartyMember(gh, guid) != nullptr);
+        const uint64_t guid = gh ? resolveUnitGuid(gh, uidStr) : 0;
+        // The roster alone decides. findPartyMember also waits for the stats
+        // packet, which follows the roster: whoever had just joined was not
+        // there when PARTY_MEMBERS_CHANGED asked, and nothing asked again, so
+        // the party frames always lacked the last one to arrive.
+        bool exists = false;
+        if (guid != 0)
+            for (const auto& m : gh->getPartyData().members) exists = exists || m.guid == guid;
+        lua_pushboolean(L, exists);
     }
     return 1;
 }
@@ -265,6 +272,18 @@ static int lua_UnitClass(lua_State* L) {
         lua_pushstring(L, token);
         lua_pushnumber(L, classId);
         return 3;
+    }
+    // Somebody in the party but out of sight, known from the name query.
+    if (gh) {
+        std::string uidStr(uid);
+        toLowerInPlace(uidStr);
+        const uint8_t classId = gh->lookupPlayerClass(resolveUnitGuid(gh, uidStr));
+        if (const char* token = luaClassToken(classId)) {
+            lua_pushstring(L, kLuaClasses[classId]);
+            lua_pushstring(L, token);
+            lua_pushnumber(L, classId);
+            return 3;
+        }
     }
     // The unit does not exist, which is the case WoW answers nothing for. See
     // above: a constant here reads as a class the caller then looks up.
@@ -1198,8 +1217,13 @@ static int lua_PetCanBeAbandoned(lua_State* L) {
 }
 
 static int lua_InCombatLockdown(lua_State* L) {
+    // Not while the interface loads: a reload in the middle of a fight has to
+    // be able to build its frames, or ElvUI leaves the player the stock ones.
+    lua_getglobal(L, "__WoweeInterfaceReady");
+    const bool ready = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
     auto* gh = getGameHandler(L);
-    lua_pushboolean(L, gh && gh->isInCombat());
+    lua_pushboolean(L, ready && gh && gh->isInCombat());
     return 1;
 }
 
@@ -2264,23 +2288,22 @@ static int lua_GetPlayerInfoByGUID(lua_State* L) {
             if (c.guid == guid) { name = c.name; break; }
     }
 
-    // For player GUID, return class/race if it's the local player
-    const char* className = "Unknown";
-    const char* raceName = "Unknown";
-    if (guid == gh->getPlayerGuid()) {
-        uint8_t cid = gh->getPlayerClass();
-        uint8_t rid = gh->getPlayerRace();
-        if (cid < 12) className = kLuaClasses[cid];
-        if (rid < 12) raceName = kLuaRaces[rid];
-    }
+    const bool self = guid == gh->getPlayerGuid();
+    const uint8_t classId = self ? gh->getPlayerClass() : gh->lookupPlayerClass(guid);
+    const uint8_t raceId = self ? gh->getPlayerRace() : gh->lookupPlayerRace(guid);
+    // Nothing until the name query is back: a class that is not one passes the
+    // caller's guard and then finds no colour.
+    const char* token = luaClassToken(classId);
+    if (!token || raceId >= 12) return 0;
 
-    lua_pushstring(L, className);  // 1: localizedClass
-    lua_pushstring(L, className);  // 2: englishClass
-    lua_pushstring(L, raceName);   // 3: localizedRace
-    lua_pushstring(L, raceName);   // 4: englishRace
-    lua_pushnumber(L, 0);          // 5: sex (0=unknown)
-    lua_pushstring(L, name.c_str()); // 6: name
-    lua_pushstring(L, "");         // 7: realm
+    lua_pushstring(L, kLuaClasses[classId]);  // 1: localizedClass
+    lua_pushstring(L, token);                 // 2: englishClass
+    lua_pushstring(L, kLuaRaces[raceId]);     // 3: localizedRace
+    lua_pushstring(L, kLuaRaceFileNames[raceId]);  // 4: englishRace
+    const uint8_t gender = gh->lookupPlayerGender(guid);
+    lua_pushnumber(L, gender <= 1 ? gender + 2 : 1);  // 5: sex, 2 male, 3 female
+    lua_pushstring(L, name.c_str());          // 6: name
+    lua_pushstring(L, "");                    // 7: realm
     return 7;
 }
 

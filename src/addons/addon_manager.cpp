@@ -1719,6 +1719,11 @@ bool AddonManager::interfaceCommandBoolean(const std::string& expression) {
 
 void AddonManager::fireEvent(const std::string& event, const std::vector<std::string>& args) {
     luaEngine_.fireEvent(event, args);
+    // Combat locks frames only from here on, see InCombatLockdown.
+    if (event == "PLAYER_ENTERING_WORLD" && luaEngine_.getState()) {
+        lua_pushboolean(luaEngine_.getState(), 1);
+        lua_setglobal(luaEngine_.getState(), "__WoweeInterfaceReady");
+    }
 }
 
 void AddonManager::update(float deltaTime) {
