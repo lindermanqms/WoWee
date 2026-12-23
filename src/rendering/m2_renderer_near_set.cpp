@@ -37,10 +37,22 @@ void M2Renderer::noteInstanceMoved(M2Instance& inst) {
     if (idx < nearSetGrid_.size()) {
         nearSetGrid_.setExtra(static_cast<uint32_t>(idx), true);
     }
-    if (idx < shadowNearCount_ &&
-        std::ranges::find(shadowNearIndices_, static_cast<uint32_t>(idx)) == shadowNearIndices_.end()) {
-        shadowNearIndices_.push_back(static_cast<uint32_t>(idx));
+    if (idx < shadowNearCount_ && !shadowSet_.markMoved(inst.modelId, static_cast<uint32_t>(idx))) {
+        addShadowCaster(inst, static_cast<uint32_t>(idx));
     }
+}
+
+void M2Renderer::addShadowCaster(const M2Instance& inst, uint32_t idx) {
+    // None of these changes while the instance lives, short of a rebuild that
+    // starts the set over.
+    if (!inst.cachedIsValid || inst.cachedIsSmoke || inst.cachedIsInvisibleTrap) return;
+    if (!inst.cachedModel) return;
+    shadowSet_.add({.modelId = inst.modelId,
+                    .index = idx,
+                    .position = inst.position,
+                    .radius = inst.cachedBoundRadius * inst.scale,
+                    .foliage = inst.cachedShadowWindFoliage,
+                    .moved = inst.moved});
 }
 
 void M2Renderer::forgetNearIndex(size_t idx) {
@@ -84,13 +96,13 @@ void M2Renderer::forgetNearIndex(size_t idx) {
     }
 
     if (hole < shadowNearCount_) {
+        shadowSet_.erase(holeInst.modelId, hole);
         if (last < shadowNearCount_) {
-            patchIf(shadowNearIndices_, true, hole != last);
+            if (hole != last) shadowSet_.reindex(lastInst.modelId, last, hole);
             --shadowNearCount_;
         } else {
             // One not looked at yet lands among those that were. Kept unasked.
-            std::erase(shadowNearIndices_, hole);
-            shadowNearIndices_.push_back(hole);
+            addShadowCaster(lastInst, hole);
         }
     }
 }
@@ -197,7 +209,7 @@ void M2Renderer::refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float s
         }
     }
     if (stale) {
-        shadowNearIndices_.clear();
+        shadowSet_.clear();
         shadowNearMatrix_ = lightSpaceMatrix;
         shadowNearGeneration_ = nearSetGeneration_;
         shadowNearCount_ = 0;
@@ -244,7 +256,7 @@ void M2Renderer::refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float s
                             if (std::abs(clip.x) > 1.0f + reach || std::abs(clip.y) > 1.0f + reach) return;
                             if (clip.z < -reach || clip.z > 1.0f + reach) return;
                         }
-                        shadowNearIndices_.push_back(idx);
+                        addShadowCaster(inst, idx);
                     });
                 shadowNearCount_ = instances.size();
                 return;
@@ -261,7 +273,7 @@ void M2Renderer::refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float s
             if (std::abs(clip.x) > 1.0f + reach || std::abs(clip.y) > 1.0f + reach) continue;
             if (clip.z < -reach || clip.z > 1.0f + reach) continue;
         }
-        shadowNearIndices_.push_back(static_cast<uint32_t>(shadowNearCount_));
+        addShadowCaster(inst, static_cast<uint32_t>(shadowNearCount_));
     }
 }
 

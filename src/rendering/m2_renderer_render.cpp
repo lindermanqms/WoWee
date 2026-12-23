@@ -2482,13 +2482,15 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
     shadowCasters_[0].clear();
     shadowCasters_[1].clear();
     refreshShadowNearSet(lightSpaceMatrix, shadowRadius);
-    for (size_t n = 0; n < shadowNearIndices_.size(); ++n) {
-        prefetchInstance(shadowNearIndices_, n);
-        const uint32_t i = shadowNearIndices_[n];
-        const auto& instance = instances[i];
-        if (!instance.cachedIsValid || instance.cachedIsSmoke ||
-            instance.cachedIsInvisibleTrap) continue;
-        if (!instance.cachedModel) continue;
+    shadowSet_.settle();
+    for (const M2ShadowCaster& caster : shadowSet_.casters()) {
+        glm::vec3 position = caster.position;
+        float radius = caster.radius;
+        if (caster.moved) {
+            const auto& instance = instances[caster.index];
+            position = instance.position;
+            radius = instance.cachedBoundRadius * instance.scale;
+        }
 
         // Cull casters against the light-space ortho footprint, not a
         // world-space sphere around the player. The shadow frustum extends
@@ -2496,21 +2498,16 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
         // cast across the whole view while sitting far outside any player
         // sphere - sphere culling made such shadows pop on/off at the cull
         // boundary as the player moved (large-area flicker at low sun).
-        const glm::vec4 clip = lightSpaceMatrix * glm::vec4(instance.position, 1.0f);
+        const glm::vec4 clip = lightSpaceMatrix * glm::vec4(position, 1.0f);
         // Orthographic projection: w == 1, NDC directly comparable.
         // Inflate by the model's bounding sphere converted to NDC
         // (shadowRadius ≈ frustum half-extent; overshoot is harmless).
-        const float margin = (instance.cachedBoundRadius * instance.scale) / shadowRadius * 1.5f;
+        const float margin = radius / shadowRadius * 1.5f;
         if (std::abs(clip.x) > 1.0f + margin || std::abs(clip.y) > 1.0f + margin) continue;
         if (clip.z < -margin || clip.z > 1.0f + margin) continue;
 
-        // The instance's own copies of the model's radius and sway flag: this
-        // loop visits every instance, and following each to its model was a
-        // second memory read apiece for two values that never change.
-        shadowCasters_[instance.cachedShadowWindFoliage ? 1 : 0].emplace_back(instance.modelId, i);
-    }
-    for (auto& bucket : shadowCasters_) {
-        std::sort(bucket.begin(), bucket.end());
+        // Both lists come out by model, because the set is.
+        shadowCasters_[caster.foliage ? 1 : 0].emplace_back(caster.modelId, caster.index);
     }
 
     const auto solidCount = static_cast<uint32_t>(shadowCasters_[0].size());
@@ -2568,6 +2565,14 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
             // Every copy of the model in one draw per batch. This was a push and
             // a draw for each copy of each batch, which was most of the pass.
             for (std::size_t k = g; k < groupEnd; ++k) {
+#if defined(__GNUC__)
+                // As prefetchInstance: the copies are scattered in memory.
+                if (k + 8 < casters.size()) {
+                    const auto& ahead = instances[casters[k + 8].second].modelMatrix;
+                    __builtin_prefetch(&ahead[0]);
+                    __builtin_prefetch(&ahead[3]);
+                }
+#endif
                 const auto& instance = instances[casters[k].second];
                 // The instance's own origin is what gives the wind its per-tree
                 // phase; the height and amplitude beside it are the model's.

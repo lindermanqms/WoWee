@@ -2,6 +2,7 @@
 
 #include "rendering/collision_geometry.hpp"
 #include "rendering/m2_near_set_grid.hpp"
+#include "rendering/m2_shadow_set.hpp"
 #include "rendering/spatial_grid.hpp"
 #include "rendering/shadow_params.hpp"
 
@@ -1114,8 +1115,8 @@ private:
     /// per pass - and draw them in whatever order they happened to sit in,
     /// rebinding the vertex and index buffers whenever consecutive instances
     /// came from different models, and rebinding a batch's texture once per
-    /// instance rather than once per batch. Culling once into these and
-    /// sorting them by model turns both into once per model.
+    /// instance rather than once per batch. Culling once into these, out of
+    /// a set already in order of model, turns both into once per model.
     ///
     /// Kept as members so a frame's worth of casters costs no allocation.
     std::vector<std::pair<uint32_t, uint32_t>> shadowCasters_[2];
@@ -1254,6 +1255,8 @@ private:
     /// The same idea for shadow casters, measured in light space: a tree too
     /// far off to be drawn still throws a shadow into view at a low sun.
     void refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float shadowRadius);
+    /// Put the instance at `idx` in the shadow set, if it is one that casts.
+    void addShadowCaster(const M2Instance& inst, uint32_t idx);
     std::vector<uint32_t> nearIndices_;
     M2NearSetGrid nearSetGrid_;
     /// The view the instances were last updated for; particles outside it are
@@ -1267,7 +1270,7 @@ private:
     // refreshNearSet) on frameWorkers() alongside main-thread work.
     std::atomic<bool> nearSetDirty_{true};
     uint64_t nearSetGeneration_ = 0;     ///< bumped whenever array positions change
-    std::vector<uint32_t> shadowNearIndices_;
+    M2ShadowSet shadowSet_;
     glm::mat4 shadowNearMatrix_{0.0f};
     size_t shadowNearCount_ = 0;         ///< instances already considered for it
     uint64_t shadowNearGeneration_ = ~0ull;

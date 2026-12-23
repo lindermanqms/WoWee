@@ -921,6 +921,10 @@ wowee_add_test(test_spatial_grid
 wowee_add_test(test_m2_near_set_grid
     SOURCES test_m2_near_set_grid.cpp)
 
+# The shadow casters kept by model while instances swap places.
+wowee_add_test(test_m2_shadow_set
+    SOURCES test_m2_shadow_set.cpp)
+
 # ── test_cata_movement ─────────────────────────────────────────────────
 # The 109 Cataclysm movement layouts derived from a 4.3.4 core, and the reader
 # that executes them. Runs from the source dir for the derived JSON.
