@@ -125,6 +125,9 @@ void WidgetTree::reset() {
     nextOrder_ = 1;
     lastPixelW_ = 0.0f;
     lastPixelH_ = 0.0f;
+    prevPixelW_ = 0.0f;
+    prevPixelH_ = 0.0f;
+    generationAtLastPass_ = 0;
     layingOut_ = false;
     resolvingDep_ = false;
     drawOrderDirty_ = true;
@@ -846,14 +849,35 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     if (layingOut_) return;
     layingOut_ = true;
     struct Done { bool& f; ~Done() { f = false; } } done{layingOut_};
+    const bool screenChanged = (pixelW != prevPixelW_ || pixelH != prevPixelH_);
+    const bool layoutDirty = (layoutGeneration_ != generationAtLastPass_) || screenChanged;
     lastPixelW_ = pixelW;
     lastPixelH_ = pixelH;
+    prevPixelW_ = pixelW;
+    prevPixelH_ = pixelH;
     // How many pixels one interface unit is worth. Everything below works in
     // units; only the renderer and hit testing convert.
     // The screen's height decides the base, and the player's UI Scale
     // multiplies it. A smaller scale means a smaller interface and more units
     // of room, which is what the slider is understood to do.
     uiScale_ = ((pixelH > 0.0f) ? (pixelH / kInterfaceHeight) : 1.0f) * userScale_;
+
+    if (!layoutDirty) {
+        lastWalkMs_ = 0.0;
+        if (drawOrderDirty_) {
+            drawOrderDirty_ = false;
+            const auto drawOrderStart = std::chrono::steady_clock::now();
+            collectDrawOrder();
+            lastDrawOrderMs_ = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - drawOrderStart).count();
+        } else {
+            lastDrawOrderMs_ = 0.0;
+        }
+        ++cleanPasses_;
+        ++totalPasses_;
+        return;
+    }
+
     const float screenW = (uiScale_ > 0.0f) ? (pixelW / uiScale_) : pixelW;
     // The same division as the width, and it used to be the constant instead.
     // The two agree at a user scale of 1 and only there: the screen shows
@@ -911,22 +935,14 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     if (const Widget* ui = get(uiParentId_); ui && ui->visible) visibleIds_.push_back(uiParentId_);
     std::sort(visibleIds_.begin(), visibleIds_.end());
 
+    drawOrderDirty_ = false;
     const auto drawOrderStart = std::chrono::steady_clock::now();
     collectDrawOrder();
     lastDrawOrderMs_ = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - drawOrderStart).count();
 
-    // Whether this pass had to happen at all.
-    //
-    // The generation counter is bumped by everything that moves a widget, and
-    // the on-demand resolve already skips a widget whose generation matches.
-    // The full pass does not look: it walks all 28018 of them every frame,
-    // for 3.6ms, whether or not anything changed. Skipping a clean frame is
-    // only worth building if clean frames exist, so count them before
-    // believing they do.
     lastVisibleCount_ = visibleThisPass_;
     visibleThisPass_ = 0;
-    if (layoutGeneration_ == generationAtLastPass_) ++cleanPasses_;
     ++totalPasses_;
     generationAtLastPass_ = layoutGeneration_;
 }

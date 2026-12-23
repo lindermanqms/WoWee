@@ -1181,6 +1181,9 @@ private:
     float safeBottom_ = 0.0f;
     float lastPixelW_ = 0.0f;
     float lastPixelH_ = 0.0f;
+    /// Screen size laid out by the last completed full pass.
+    float prevPixelW_ = 0.0f;
+    float prevPixelH_ = 0.0f;
     /// layout() moves widgets, and moving a widget raises the flag. Without
     /// this an on-demand pass would leave the tree dirty and every rect read
     /// after it would run another one.
