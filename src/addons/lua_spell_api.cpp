@@ -1325,13 +1325,7 @@ static int lua_IsUsableSpell(lua_State* L) {
     } else if (lua_isstring(L, 1)) {
         const char* name = lua_tostring(L, 1);
         if (!name || !*name) { lua_pushboolean(L, 0); lua_pushboolean(L, 0); return 2; }
-        std::string nameLow(name);
-        toLowerInPlace(nameLow);
-        for (uint32_t sid : gh->getKnownSpells()) {
-            std::string sn = gh->getSpellName(sid);
-            toLowerInPlace(sn);
-            if (sn == nameLow) { spellId = sid; break; }
-        }
+        spellId = highestKnownRankByName(gh, name);
     }
 
     if (spellId == 0 || !gh->getKnownSpells().count(spellId)) {
@@ -1340,22 +1334,21 @@ static int lua_IsUsableSpell(lua_State* L) {
         return 2;
     }
 
-    float cd = gh->getSpellCooldown(spellId);
-    bool onCooldown = (cd > 0.1f);
+    // Cooldown does not make a spell unusable in WoW 3.3.5a (same rule as
+    // IsUsableAction): the sweep from GetSpellCooldown shows the wait, while
+    // IsUsableSpell reports power/requirements only.
     bool noMana = false;
-    if (!onCooldown) {
-        auto spellData = gh->getSpellData(spellId);
-        if (spellData.manaCost > 0) {
-            auto playerEntity = gh->getEntityManager().getEntity(gh->getPlayerGuid());
-            if (playerEntity) {
-                auto* unit = dynamic_cast<game::Unit*>(playerEntity.get());
-                if (unit && unit->getPowerByType(spellData.powerType) < spellData.manaCost) {
-                    noMana = true;
-                }
+    auto spellData = gh->getSpellData(spellId);
+    if (spellData.manaCost > 0) {
+        auto playerEntity = gh->getEntityManager().getEntity(gh->getPlayerGuid());
+        if (playerEntity) {
+            auto* unit = dynamic_cast<game::Unit*>(playerEntity.get());
+            if (unit && unit->getPowerByType(spellData.powerType) < spellData.manaCost) {
+                noMana = true;
             }
         }
     }
-    lua_pushboolean(L, (onCooldown || noMana) ? 0 : 1);
+    lua_pushboolean(L, noMana ? 0 : 1);
     lua_pushboolean(L, noMana ? 1 : 0);
     return 2;
 }
