@@ -175,18 +175,11 @@ public:
     void detachWeapon(uint32_t charInstanceId, uint32_t attachmentId);
 
     // Free a model's GPU buffers and map entry once no instance references it.
-    // For per-instance model ids (weapons/effects/player composites, which get
-    // a fresh id per attach or spawn) - without this every reload or despawn
-    // leaked the model. Do NOT call for displayId-keyed NPC models; those are
-    // cached across despawn/respawn on purpose. Buffers are destroyed via the
+    // For item and effect models - without this every reload or despawn leaked
+    // the model. Do NOT call for displayId-keyed NPC models or the players' base
+    // models; those are cached across despawn/respawn on purpose. Buffers are destroyed via the
     // frame-fence deferral path; shared textures stay in the cache.
     void unloadModelIfUnused(uint32_t modelId);
-
-    // Model id an instance renders with (0 if the instance doesn't exist).
-    [[nodiscard]] uint32_t getInstanceModelId(uint32_t instanceId) const {
-        auto it = instances.find(instanceId);
-        return it != instances.end() ? it->second.modelId : 0;
-    }
 
     /**
      * Attach an enchant visual to the weapon at the given attachment point.
@@ -222,6 +215,9 @@ public:
     void setLighting(const float[3], const float[3], const float[3]) {}
     void setShadowMap(VkTexture*, const glm::mat4&) {}
     void clearShadowMap() {}
+
+    /// Whether loadTexture would answer this path without decoding anything.
+    [[nodiscard]] bool isTextureCached(const std::string& path) const;
 
     // Pre-decoded BLP cache: set before calling loadModel() to skip main-thread BLP decode
     void setPredecodedBLPCache(std::unordered_map<std::string, pipeline::BLPImage>* cache) { predecodedBLPCache_ = cache; }

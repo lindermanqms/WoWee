@@ -563,140 +563,18 @@ void EntitySpawner::setOnlinePlayerEquipment(uint64_t guid,
 
     charRenderer->setActiveGeosets(st.instanceId, geosets);
 
-    // --- Helmet model attachment ---
-    // HEAD slot is index 0 in the 19-element equipment array.
-    // Helmet M2s are race/gender-specific (e.g. Helm_Plate_B_01_HuM.m2 for Human Male).
-    if (displayInfoIds[0] != 0) {
-        // Only the helm point - detaching 0 as well would drop the shield.
-        charRenderer->detachWeapon(st.instanceId, kAttachHelm);
-
-        const core::HelmVisual helm = core::resolveHelmVisual(
-            *assetManager_, displayInfoIds[0], st.raceId, st.genderId);
-        if (helm.valid()) {
-            pipeline::M2Model helmModel;
-            std::string helmPath;
-            if (!helm.racialModelPath.empty()) {
-                helmPath = helm.racialModelPath;
-                if (!loadWeaponM2(helmPath, helmModel)) helmModel = {};
-            }
-            if (!helmModel.isValid()) {
-                helmPath = helm.baseModelPath;
-                loadWeaponM2(helmPath, helmModel);
-            }
-
-            if (helmModel.isValid()) {
-                const uint32_t helmModelId = nextWeaponModelId_++;
-                // Attachment point 0 (head bone), fallback to 11 (explicit head).
-                const bool attached = charRenderer->attachWeapon(
-                    st.instanceId, kAttachHelm, helmModel, helmModelId, helm.texturePath);
-                if (attached) {
-                    LOG_DEBUG("Attached player helmet: ", helmPath, " tex: ", helm.texturePath);
-                }
-            }
+    // --- Item models: helm, shoulders and what is in the hands ---
+    // Through the cache the NPCs use. A crowd wears the same few hundred items,
+    // and each used to be read, parsed and uploaded again for every wearer.
+    for (const ItemAttachment& item :
+         resolvePlayerItemAttachments(displayInfoIds, st.raceId, st.genderId)) {
+        const CachedAttachmentModel cached =
+            getOrLoadAttachmentModel(item.modelPaths, item.texturePath);
+        if (cached.modelId == 0 ||
+            !charRenderer->attachWeapon(st.instanceId, item.attachmentId, *cached.model,
+                                        cached.modelId, item.texturePath)) {
+            charRenderer->detachWeapon(st.instanceId, item.attachmentId);
         }
-    } else {
-        // No helmet equipped - detach any existing helmet model
-        charRenderer->detachWeapon(st.instanceId, kAttachHelm);
-    }
-
-    // --- Shoulder model attachment ---
-    // SHOULDERS slot is index 2 in the 19-element equipment array.
-    // Shoulders have TWO M2 models (left + right) attached at points 5 and 6.
-    // ItemDisplayInfo.dbc: LeftModel → left shoulder, RightModel → right shoulder.
-    if (displayInfoIds[2] != 0) {
-        // Detach any previously attached shoulder models
-        charRenderer->detachWeapon(st.instanceId, 5);
-        charRenderer->detachWeapon(st.instanceId, 6);
-
-        int32_t shoulderIdx = displayInfoDbc->findRecordById(displayInfoIds[2]);
-        if (shoulderIdx >= 0) {
-            const uint32_t leftModelField = idiL ? (*idiL)["LeftModel"] : 1u;
-            const uint32_t rightModelField = idiL ? (*idiL)["RightModel"] : 2u;
-            const uint32_t leftTexField = idiL ? (*idiL)["LeftModelTexture"] : 3u;
-            const uint32_t rightTexField = idiL ? (*idiL)["RightModelTexture"] : 4u;
-
-            // The same suffix helmets use, and from the same place: this had
-            // its own copy of the ten race codes.
-            const std::string raceSuffix = raceGenderSuffix(st.raceId, st.genderId);
-
-            // Attach left shoulder (attachment point 5) using LeftModel
-            std::string leftModelName = displayInfoDbc->getString(static_cast<uint32_t>(shoulderIdx), leftModelField);
-            if (!leftModelName.empty()) {
-                size_t dotPos = leftModelName.rfind('.');
-                if (dotPos != std::string::npos) leftModelName = leftModelName.substr(0, dotPos);
-
-                std::string leftPath;
-                pipeline::M2Model leftModel;
-                if (!raceSuffix.empty()) {
-                    leftPath = "Item\\ObjectComponents\\Shoulder\\" + leftModelName + raceSuffix + ".m2";
-                    if (!loadWeaponM2(leftPath, leftModel)) leftModel = {};
-                }
-                if (!leftModel.isValid()) {
-                    leftPath = "Item\\ObjectComponents\\Shoulder\\" + leftModelName + ".m2";
-                    loadWeaponM2(leftPath, leftModel);
-                }
-
-                if (leftModel.isValid()) {
-                    uint32_t leftModelId = nextWeaponModelId_++;
-                    std::string leftTexName = displayInfoDbc->getString(static_cast<uint32_t>(shoulderIdx), leftTexField);
-                    std::string leftTexPath;
-                    if (!leftTexName.empty()) {
-                        if (!raceSuffix.empty()) {
-                            std::string suffixedTex = "Item\\ObjectComponents\\Shoulder\\" + leftTexName + raceSuffix + ".blp";
-                            if (assetManager_->fileExists(suffixedTex)) leftTexPath = suffixedTex;
-                        }
-                        if (leftTexPath.empty()) {
-                            leftTexPath = "Item\\ObjectComponents\\Shoulder\\" + leftTexName + ".blp";
-                        }
-                    }
-                    bool attached = charRenderer->attachWeapon(st.instanceId, 5, leftModel, leftModelId, leftTexPath);
-                    if (attached) {
-                        LOG_DEBUG("Attached left shoulder: ", leftPath, " tex: ", leftTexPath);
-                    }
-                }
-            }
-
-            // Attach right shoulder (attachment point 6) using RightModel
-            std::string rightModelName = displayInfoDbc->getString(static_cast<uint32_t>(shoulderIdx), rightModelField);
-            if (!rightModelName.empty()) {
-                size_t dotPos = rightModelName.rfind('.');
-                if (dotPos != std::string::npos) rightModelName = rightModelName.substr(0, dotPos);
-
-                std::string rightPath;
-                pipeline::M2Model rightModel;
-                if (!raceSuffix.empty()) {
-                    rightPath = "Item\\ObjectComponents\\Shoulder\\" + rightModelName + raceSuffix + ".m2";
-                    if (!loadWeaponM2(rightPath, rightModel)) rightModel = {};
-                }
-                if (!rightModel.isValid()) {
-                    rightPath = "Item\\ObjectComponents\\Shoulder\\" + rightModelName + ".m2";
-                    loadWeaponM2(rightPath, rightModel);
-                }
-
-                if (rightModel.isValid()) {
-                    uint32_t rightModelId = nextWeaponModelId_++;
-                    std::string rightTexName = displayInfoDbc->getString(static_cast<uint32_t>(shoulderIdx), rightTexField);
-                    std::string rightTexPath;
-                    if (!rightTexName.empty()) {
-                        if (!raceSuffix.empty()) {
-                            std::string suffixedTex = "Item\\ObjectComponents\\Shoulder\\" + rightTexName + raceSuffix + ".blp";
-                            if (assetManager_->fileExists(suffixedTex)) rightTexPath = suffixedTex;
-                        }
-                        if (rightTexPath.empty()) {
-                            rightTexPath = "Item\\ObjectComponents\\Shoulder\\" + rightTexName + ".blp";
-                        }
-                    }
-                    bool attached = charRenderer->attachWeapon(st.instanceId, 6, rightModel, rightModelId, rightTexPath);
-                    if (attached) {
-                        LOG_DEBUG("Attached right shoulder: ", rightPath, " tex: ", rightTexPath);
-                    }
-                }
-            }
-        }
-    } else {
-        // No shoulders equipped - detach any existing shoulder models
-        charRenderer->detachWeapon(st.instanceId, 5);
-        charRenderer->detachWeapon(st.instanceId, 6);
     }
 
     // --- Cape texture (group 15 / texture type 2) ---
@@ -805,70 +683,73 @@ void EntitySpawner::setOnlinePlayerEquipment(uint64_t guid,
     if (newTex) {
         charRenderer->setTextureSlotOverride(st.instanceId, static_cast<uint16_t>(slots.skin), newTex);
     }
+}
 
-    // --- Weapon model attachment ---
-    // Slot indices in the 19-element EquipSlot array:
-    //   15 = MAIN_HAND → attachment 1 (right hand)
-    //   16 = OFF_HAND  → attachment 2 (left hand)
-    struct OnlineWeaponSlot {
-        int slotIndex;
-        uint32_t attachmentId;
-    };
-    // NOLINTBEGIN(modernize-use-designated-initializers) - a table whose
-    // columns are its field names, with the struct in view directly above.
-    static constexpr OnlineWeaponSlot weaponSlots[] = {
-        { 15, 1 },  // MAIN_HAND → right hand
-        { 16, 2 },  // OFF_HAND  → left hand
-    };
-    // NOLINTEND(modernize-use-designated-initializers)
+std::vector<EntitySpawner::ItemAttachment> EntitySpawner::resolvePlayerItemAttachments(
+    const std::array<uint32_t, 19>& displayInfoIds, uint8_t raceId, uint8_t genderId) const {
+    std::vector<ItemAttachment> out;
+    auto dbc = assetManager_->loadDBC("ItemDisplayInfo.dbc");
+    if (!dbc) return out;
+    out.reserve(5);
 
-    for (const auto& ws : weaponSlots) {
-        uint32_t weapDisplayId = displayInfoIds[ws.slotIndex];
-        if (weapDisplayId == 0) {
-            charRenderer->detachWeapon(st.instanceId, ws.attachmentId);
-            continue;
-        }
+    // HEAD is slot 0. Helm M2s are cut per race and gender.
+    const HelmVisual helm = resolveHelmVisual(*assetManager_, displayInfoIds[0], raceId, genderId);
+    ItemAttachment& head = out.emplace_back();
+    head.attachmentId = kAttachHelm;
+    head.texturePath = helm.texturePath;
+    if (!helm.racialModelPath.empty()) head.modelPaths.push_back(helm.racialModelPath);
+    if (helm.valid()) head.modelPaths.push_back(helm.baseModelPath);
 
-        int32_t recIdx = displayInfoDbc->findRecordById(weapDisplayId);
-        if (recIdx < 0) {
-            charRenderer->detachWeapon(st.instanceId, ws.attachmentId);
-            continue;
-        }
+    // SHOULDERS is slot 2: two models, LeftModel at point 5, RightModel at 6.
+    const auto* layout = pipeline::getActiveDBCLayout()
+        ? pipeline::getActiveDBCLayout()->getLayout("ItemDisplayInfo") : nullptr;
+    const std::string dir = "Item\\ObjectComponents\\Shoulder\\";
+    const std::string suffix = raceGenderSuffix(raceId, genderId);
+    const int32_t shoulderRow =
+        displayInfoIds[2] != 0 ? dbc->findRecordById(displayInfoIds[2]) : -1;
+    for (const bool left : {true, false}) {
+        ItemAttachment& shoulder = out.emplace_back();
+        shoulder.attachmentId = left ? 5 : 6;
+        if (shoulderRow < 0) continue;
+        const auto row = static_cast<uint32_t>(shoulderRow);
+        const uint32_t modelField = layout ? (*layout)[left ? "LeftModel" : "RightModel"]
+                                           : (left ? 1u : 2u);
+        const uint32_t textureField =
+            layout ? (*layout)[left ? "LeftModelTexture" : "RightModelTexture"]
+                   : (left ? 3u : 4u);
 
-        const auto art = pipeline::readItemDisplayArt(*displayInfoDbc,
-                                                      static_cast<uint32_t>(recIdx));
-        if (art.modelFile.empty()) {
-            charRenderer->detachWeapon(st.instanceId, ws.attachmentId);
-            continue;
-        }
-        const std::string& modelFile = art.modelFile;
-        const std::string& textureName = art.textureName;
+        std::string modelName = dbc->getString(row, modelField);
+        if (modelName.empty()) continue;
+        if (const size_t dot = modelName.rfind('.'); dot != std::string::npos) modelName.resize(dot);
+        if (!suffix.empty()) shoulder.modelPaths.push_back(dir + modelName + suffix + ".m2");
+        shoulder.modelPaths.push_back(dir + modelName + ".m2");
 
-        // Try Weapon directory first, then Shield
-        std::string m2Path = "Item\\ObjectComponents\\Weapon\\" + modelFile;
-        pipeline::M2Model weaponModel;
-        if (!loadWeaponM2(m2Path, weaponModel)) {
-            m2Path = "Item\\ObjectComponents\\Shield\\" + modelFile;
-            if (!loadWeaponM2(m2Path, weaponModel)) {
-                charRenderer->detachWeapon(st.instanceId, ws.attachmentId);
-                continue;
-            }
-        }
-
-        // Build texture path
-        std::string texturePath;
-        if (!textureName.empty()) {
-            texturePath = "Item\\ObjectComponents\\Weapon\\" + textureName + ".blp";
-            if (!assetManager_->fileExists(texturePath)) {
-                texturePath = "Item\\ObjectComponents\\Shield\\" + textureName + ".blp";
-                if (!assetManager_->fileExists(texturePath)) texturePath.clear();
-            }
-        }
-
-        uint32_t weaponModelId = nextWeaponModelId_++;
-        charRenderer->attachWeapon(st.instanceId, ws.attachmentId,
-                                   weaponModel, weaponModelId, texturePath);
+        const std::string textureName = dbc->getString(row, textureField);
+        if (textureName.empty()) continue;
+        const std::string racial = dir + textureName + suffix + ".blp";
+        shoulder.texturePath = !suffix.empty() && assetManager_->fileExists(racial)
+            ? racial : dir + textureName + ".blp";
     }
+
+    // MAIN_HAND is slot 15, held at point 1; OFF_HAND is 16, at point 2.
+    for (const uint32_t hand : {1u, 2u}) {
+        ItemAttachment& held = out.emplace_back();
+        held.attachmentId = hand;
+        const uint32_t displayId = displayInfoIds[14 + hand];
+        const int32_t row = displayId != 0 ? dbc->findRecordById(displayId) : -1;
+        if (row < 0) continue;
+        const auto art = pipeline::readItemDisplayArt(*dbc, static_cast<uint32_t>(row));
+        if (art.modelFile.empty()) continue;
+        for (const char* kind : {"Weapon\\", "Shield\\"}) {
+            const std::string base = std::string("Item\\ObjectComponents\\") + kind;
+            held.modelPaths.push_back(base + art.modelFile);
+            if (held.texturePath.empty() && !art.textureName.empty() &&
+                assetManager_->fileExists(base + art.textureName + ".blp")) {
+                held.texturePath = base + art.textureName + ".blp";
+            }
+        }
+    }
+    return out;
 }
 
 void EntitySpawner::despawnPlayer(uint64_t guid) {
@@ -878,11 +759,11 @@ void EntitySpawner::despawnPlayer(uint64_t guid) {
     auto it = playerInstances_.find(guid);
     if (it == playerInstances_.end()) return;
     auto* charRenderer = renderer_->getCharacterRenderer();
-    // Player composites get a fresh model id per spawn (unlike displayId-keyed
-    // creature models, which stay cached), so free the model with the instance.
-    const uint32_t compositeModelId = charRenderer->getInstanceModelId(it->second);
+    // The model stays: it is the race and sex's base model, shared through
+    // playerModelCache_, and there are only a couple of dozen. Unloading it with
+    // the last wearer in view made the next one re-read and re-parse the M2 and
+    // its animations on the main thread.
     charRenderer->removeInstance(it->second);
-    if (compositeModelId != 0) charRenderer->unloadModelIfUnused(compositeModelId);
     playerInstances_.erase(it);
     onlinePlayerAppearance_.erase(guid);
     pendingOnlinePlayerEquipment_.erase(guid);

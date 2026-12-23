@@ -766,6 +766,11 @@ void EntitySpawner::processAsyncEquipmentResults() {
         auto* charRenderer = renderer_ ? renderer_->getCharacterRenderer() : nullptr;
         if (!charRenderer) continue;
 
+        // Parsed already, so attaching them only has to upload.
+        for (auto& [path, model] : result.itemModels) {
+            attachmentModelData_.try_emplace(path, std::move(model));
+        }
+
         // Set pre-decoded cache so compositeWithRegions skips synchronous BLP decode
         charRenderer->setPredecodedBLPCache(&result.predecodedTextures);
         setOnlinePlayerEquipment(result.guid, result.displayInfoIds, result.inventoryTypes);
@@ -797,17 +802,54 @@ void EntitySpawner::processDeferredEquipmentQueue() {
     LOG_DEBUG("Equipment async pre-decode for guid=0x", std::hex, guid, std::dec,
                 " textures=", texturePaths.size());
 
+    // The helm, shoulders and weapons too, unless something already wears them.
+    // Each entry is one item's candidate paths, in the order they are tried.
+    std::vector<std::vector<std::string>> unparsedItems;
+    auto* charRenderer = renderer_ ? renderer_->getCharacterRenderer() : nullptr;
+    const auto look = onlinePlayerAppearance_.find(guid);
+    if (charRenderer && look != onlinePlayerAppearance_.end()) {
+        for (const ItemAttachment& item : resolvePlayerItemAttachments(
+                 equipData.first, look->second.raceId, look->second.genderId)) {
+            if (!item.texturePath.empty() && !charRenderer->isTextureCached(item.texturePath)) {
+                texturePaths.push_back(item.texturePath);
+            }
+            std::vector<std::string> unparsed;
+            for (const std::string& path : item.modelPaths) {
+                const auto known = attachmentModelData_.find(path);
+                if (known == attachmentModelData_.end()) unparsed.push_back(path);
+                else if (known->second) break;
+            }
+            if (!unparsed.empty()) unparsedItems.push_back(std::move(unparsed));
+        }
+    }
+
     // Launch background BLP pre-decode
     auto* am = assetManager_;
     auto displayInfoIds = equipData.first;
     auto inventoryTypes = equipData.second;
     AsyncEquipmentLoad load;
     load.future = std::async(std::launch::async,
-        [am, guid, displayInfoIds, inventoryTypes, paths = std::move(texturePaths)]() -> PreparedEquipmentUpdate {
+        [am, guid, displayInfoIds, inventoryTypes, paths = std::move(texturePaths),
+         items = std::move(unparsedItems)]() mutable -> PreparedEquipmentUpdate {
             PreparedEquipmentUpdate result;
             result.guid = guid;
             result.displayInfoIds = displayInfoIds;
             result.inventoryTypes = inventoryTypes;
+            for (const auto& candidates : items) {
+                for (const std::string& path : candidates) {
+                    const auto [slot, inserted] = result.itemModels.try_emplace(path);
+                    if (inserted) {
+                        auto model = std::make_shared<pipeline::M2Model>();
+                        if (pipeline::loadM2WithSkin(*am, path, *model)) {
+                            for (const auto& tex : model->textures) {
+                                if (tex.type == 0 && !tex.filename.empty()) paths.push_back(tex.filename);
+                            }
+                            slot->second = std::move(model);
+                        }
+                    }
+                    if (slot->second) break;
+                }
+            }
             for (const auto& path : paths) {
                 std::string key = path;
                 std::replace(key.begin(), key.end(), '/', '\\');
@@ -2171,14 +2213,6 @@ void EntitySpawner::despawnGameObject(uint64_t guid) {
 
     LOG_DEBUG("Despawned gameobject: guid=0x", std::hex, guid, std::dec);
 }
-
-bool EntitySpawner::loadWeaponM2(const std::string& m2Path, pipeline::M2Model& outModel) {
-    // pipeline/m2_asset_loader.hpp. This copy did not name the model after its
-    // path, so a weapon loaded here was a model nothing downstream could
-    // identify.
-    return pipeline::loadM2WithSkin(*assetManager_, m2Path, outModel);
-}
-
 
 } // namespace core
 } // namespace wowee

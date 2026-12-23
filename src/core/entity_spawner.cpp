@@ -454,8 +454,6 @@ bool EntitySpawner::tryAttachCreatureVirtualWeapons(uint64_t guid, uint32_t inst
 
         // Main-hand NPC weapon path: only use actual weapon models.
         std::string m2Path = "Item\\ObjectComponents\\Weapon\\" + modelFile;
-        pipeline::M2Model weaponModel;
-        if (!loadWeaponM2(m2Path, weaponModel)) return false;
 
         std::string texturePath;
         if (!textureName.empty()) {
@@ -463,8 +461,10 @@ bool EntitySpawner::tryAttachCreatureVirtualWeapons(uint64_t guid, uint32_t inst
             if (!assetManager_->fileExists(texturePath)) texturePath.clear();
         }
 
-        uint32_t weaponModelId = nextWeaponModelId_++;
-        return charRenderer->attachWeapon(instanceId, attachmentId, weaponModel, weaponModelId, texturePath);
+        const CachedAttachmentModel weapon = getOrLoadAttachmentModel({m2Path}, texturePath);
+        return weapon.modelId != 0 &&
+               charRenderer->attachWeapon(instanceId, attachmentId, *weapon.model,
+                                          weapon.modelId, texturePath);
     };
 
     auto hasResolvableWeaponModel = [&](uint32_t itemDisplayId) -> bool {

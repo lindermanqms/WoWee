@@ -800,6 +800,10 @@ CharacterRenderer::NormalMapResult CharacterRenderer::generateNormalHeightMapCPU
     return result;
 }
 
+bool CharacterRenderer::isTextureCached(const std::string& path) const {
+    return textureCache.contains(normalizeTexturePathKey(path));
+}
+
 VkTexture* CharacterRenderer::loadTexture(const std::string& path) {
     constexpr uint64_t kFailedTextureRetryLookups = 512;
     // Skip empty or whitespace-only paths (type-0 textures have no filename)
