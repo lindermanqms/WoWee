@@ -5748,7 +5748,11 @@ int lua_StatusBar_SetStatusBarColor(lua_State* L) {
 int lua_StatusBar_SetOrientation(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
         const std::string o = luaL_optstring(L, 2, "HORIZONTAL");
-        w->barVertical = (o == "VERTICAL");
+        const bool vertical = (o == "VERTICAL");
+        if (vertical != w->barVertical) {
+            w->barVertical = vertical;
+            markWidgetLayoutDirty(L);  // a slider's grip is placed by it
+        }
     }
     return 0;
 }
@@ -12410,6 +12414,7 @@ void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons butt
                     if (auto* cb = widgets_.get(pressedWid_[i]);
                         cb && cb->enabled && cb->objectType == "CheckButton") {
                         cb->checked = !cb->checked;
+                        widgets_.markDrawOrderDirty();
                     }
                     callFrameScript(pressedWid_[i], "PreClick", b.name);
                     callFrameScript(pressedWid_[i], "OnClick", b.name);

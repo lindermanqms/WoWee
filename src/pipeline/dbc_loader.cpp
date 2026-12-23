@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -202,9 +203,13 @@ int32_t DBCFile::findRecordById(uint32_t id) const {
         return -1;
     }
 
-    // Build ID cache if not already built
-    if (!idCacheBuilt) {
-        buildIdCache();
+    // Build ID cache if not already built. One at a time: the files are shared,
+    // and the first to ask may be two NPCs being dressed on two threads. Only
+    // this part needs it, since nothing writes the cache once it is built.
+    {
+        static std::mutex building;
+        const std::lock_guard<std::mutex> lock(building);
+        if (!idCacheBuilt) buildIdCache();
     }
 
     auto it = idToIndexCache.find(id);

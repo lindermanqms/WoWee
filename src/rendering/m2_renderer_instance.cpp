@@ -417,6 +417,7 @@ void M2Renderer::clear() {
     for (auto& ids : cullReadableIds_) ids.clear();
     smokeParticles.clear();
     clearKindIndices();
+    ++nearSetGeneration_;  // the shadow set names places in the array just emptied
     smokeEmitAccum = 0.0f;
 
     // Clear texture cache so stale textures don't block loads for the next
