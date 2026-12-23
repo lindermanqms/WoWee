@@ -1326,7 +1326,10 @@ static int lua_IsFalling(lua_State* L) {
     // Check FALLING movement flag
     if (!gh) { return luaReturnFalse(L); }
     const auto& mi = gh->getMovementInfo();
-    lua_pushboolean(L, (mi.flags & 0x2000) != 0); // MOVEFLAG_FALLING = 0x2000
+    constexpr uint32_t kFallingMask =
+        static_cast<uint32_t>(game::MovementFlags::FALLING) |
+        static_cast<uint32_t>(game::MovementFlags::FALLINGFAR);
+    lua_pushboolean(L, (mi.flags & kFallingMask) != 0);
     return 1;
 }
 
