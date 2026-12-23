@@ -125,7 +125,12 @@ void WidgetTree::reset() {
     nextOrder_ = 1;
     lastPixelW_ = 0.0f;
     lastPixelH_ = 0.0f;
+    prevPixelW_ = 0.0f;
+    prevPixelH_ = 0.0f;
+    generationAtLastPass_ = 0;
     layingOut_ = false;
+    resolvingDep_ = false;
+    drawOrderDirty_ = true;
     markLayoutDirty();
 
     widgets_.emplace_back();          // id 0 is "none"
@@ -265,6 +270,7 @@ void WidgetTree::hideOrphanedTooltips() {
         tip->visible = false;
         tip->visibleChain = false;
         noteReportable(*tip);
+        markLayoutDirty();
     }
 }
 
@@ -288,8 +294,17 @@ void WidgetTree::setPortraitUnit(uint32_t id, const std::string& unit) {
         // object made it obvious by having no portrait of its own to overwrite
         // it with.
         if (auto* w = get(id)) {
+            const bool hadExternal = (w->externalTexture != 0);
             w->externalTexture = 0;
             w->isUnitPortrait = false;
+            if (hadExternal) {
+                if (w->kind == WidgetKind::Texture && w->anchors.empty() &&
+                    w->texturePath.empty() && !w->solidColor) {
+                    markLayoutDirty();
+                } else {
+                    markDrawOrderDirty();
+                }
+            }
         }
     }
 
@@ -634,6 +649,7 @@ void WidgetTree::raise(uint32_t id) {
     // the second would move its children again by a distance already covered.
     w->effLevel = newLevel;
     w->levelExplicit = true;
+    markLayoutDirty();
 }
 
 void WidgetTree::lower(uint32_t id) {
@@ -657,6 +673,7 @@ void WidgetTree::lower(uint32_t id) {
     w->level = newLevel;
     w->effLevel = newLevel;
     w->levelExplicit = true;
+    markLayoutDirty();
 }
 
 void WidgetTree::addPoint(uint32_t id, const Anchor& anchor) {
@@ -832,14 +849,35 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     if (layingOut_) return;
     layingOut_ = true;
     struct Done { bool& f; ~Done() { f = false; } } done{layingOut_};
+    const bool screenChanged = (pixelW != prevPixelW_ || pixelH != prevPixelH_);
+    const bool layoutDirty = (layoutGeneration_ != generationAtLastPass_) || screenChanged;
     lastPixelW_ = pixelW;
     lastPixelH_ = pixelH;
+    prevPixelW_ = pixelW;
+    prevPixelH_ = pixelH;
     // How many pixels one interface unit is worth. Everything below works in
     // units; only the renderer and hit testing convert.
     // The screen's height decides the base, and the player's UI Scale
     // multiplies it. A smaller scale means a smaller interface and more units
     // of room, which is what the slider is understood to do.
     uiScale_ = ((pixelH > 0.0f) ? (pixelH / kInterfaceHeight) : 1.0f) * userScale_;
+
+    if (!layoutDirty) {
+        lastWalkMs_ = 0.0;
+        if (drawOrderDirty_) {
+            drawOrderDirty_ = false;
+            const auto drawOrderStart = std::chrono::steady_clock::now();
+            collectDrawOrder();
+            lastDrawOrderMs_ = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - drawOrderStart).count();
+        } else {
+            lastDrawOrderMs_ = 0.0;
+        }
+        ++cleanPasses_;
+        ++totalPasses_;
+        return;
+    }
+
     const float screenW = (uiScale_ > 0.0f) ? (pixelW / uiScale_) : pixelW;
     // The same division as the width, and it used to be the constant instead.
     // The two agree at a user scale of 1 and only there: the screen shows
@@ -852,7 +890,6 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     const auto solveStart = std::chrono::steady_clock::now();
     visibleThisPass_ = 0;
     visibleIds_.clear();
-    cleanPass_ = layoutGeneration_ == generationAtLastPass_;
 
     Widget& rootW = widgets_[rootId_];
     rootW.left = 0.0f;
@@ -898,22 +935,14 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     if (const Widget* ui = get(uiParentId_); ui && ui->visible) visibleIds_.push_back(uiParentId_);
     std::sort(visibleIds_.begin(), visibleIds_.end());
 
+    drawOrderDirty_ = false;
     const auto drawOrderStart = std::chrono::steady_clock::now();
     collectDrawOrder();
     lastDrawOrderMs_ = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - drawOrderStart).count();
 
-    // Whether this pass had to happen at all.
-    //
-    // The generation counter is bumped by everything that moves a widget, and
-    // the on-demand resolve already skips a widget whose generation matches.
-    // The full pass does not look: it walks all 28018 of them every frame,
-    // for 3.6ms, whether or not anything changed. Skipping a clean frame is
-    // only worth building if clean frames exist, so count them before
-    // believing they do.
     lastVisibleCount_ = visibleThisPass_;
     visibleThisPass_ = 0;
-    if (layoutGeneration_ == generationAtLastPass_) ++cleanPasses_;
     ++totalPasses_;
     generationAtLastPass_ = layoutGeneration_;
 }
@@ -942,11 +971,14 @@ void WidgetTree::markSubtreeHidden(uint32_t id) {
 }
 
 void WidgetTree::layoutWidget(uint32_t id, float screenW, float screenH) {
-    // Its rect can still be asked for or anchored to, which is why a pass where
-    // anything moved does place it. When nothing did, it is already right.
-    if (cleanPass_) {
-        const Widget* hidden = get(id);
-        if (hidden && !hidden->shown && hidden->hiddenSubtreeMarked) return;
+    // Hidden subtrees whose flags are already cleared need no placement on
+    // clean or dirty passes: scripts get fresh rects via resolveWidget, and
+    // visible widgets anchored to a hidden frame resolve that dependency in
+    // placeWidget before reading its rect or placed flag.
+    if (const Widget* hidden = get(id);
+        hidden && !hidden->shown && !hidden->visibleChain && !hidden->visible &&
+        hidden->hiddenSubtreeMarked) {
+        return;
     }
     layoutWidgetSelf(id, screenW, screenH);
 
@@ -1030,6 +1062,31 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
         sizer_(*w);
     }
     w->resolvedGen = layoutGeneration_;
+    // A visible widget anchored to a hidden frame that was skipped above still
+    // needs that target's fresh rect and placed flag before solving.
+    if (layingOut_ && !resolvingDep_) {
+        std::array<uint32_t, 9> staleHidden{};
+        size_t staleCount = 0;
+        for (const Anchor& anchor : w->anchors) {
+            if (anchor.relativeTo == 0 || anchor.relativeTo == id) continue;
+            const Widget* rel = get(anchor.relativeTo);
+            if (rel && (!rel->shown || !rel->visibleChain) &&
+                rel->resolvedGen != layoutGeneration_ &&
+                staleCount < staleHidden.size()) {
+                staleHidden[staleCount++] = anchor.relativeTo;
+            }
+        }
+        if (staleCount > 0) {
+            resolvingDep_ = true;
+            struct DepDone { bool& f; ~DepDone() { f = false; } } depDone{resolvingDep_};
+            int depth = 0;
+            for (size_t i = 0; i < staleCount; ++i) {
+                resolveChain(staleHidden[i], screenW, screenH, depth);
+            }
+            w = get(id);
+            if (!w) return;
+        }
+    }
     const Widget* parent = get(w->parent);
 
     // A frame with no anchor points is not displayed. That is WoW's rule, and
@@ -1064,7 +1121,7 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
     // pass is 3.4ms over 28018 widgets every frame, and a hidden frame's rect
     // is already re-derived on demand by resolveWidget when something asks
     // for it - so if most of these are hidden, not walking them is the fix.
-    if (w->visibleChain) ++visibleThisPass_;
+    if (w->visibleChain && !resolvingDep_) ++visibleThisPass_;
     // Drawing needs a position besides. An anchored child of an unanchored frame
     // has nowhere to be either - unless its anchors name something else, as
     // every unit frame of ElvUI's does under an unanchored ElvUF_Parent. Only
@@ -1086,7 +1143,7 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
     w->visible = w->visibleChain && w->placed;
     // Only from the full pass: a rect worked out for a script that asked
     // stamps the widget and must not list it twice.
-    if (w->visible && layingOut_) visibleIds_.push_back(id);
+    if (w->visible && layingOut_ && !resolvingDep_) visibleIds_.push_back(id);
     // Clipping is inherited: anything under a scroll frame is bounded by it,
     // however deep, because a scroll child holds frames of its own.
     //

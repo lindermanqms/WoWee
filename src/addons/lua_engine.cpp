@@ -406,6 +406,24 @@ wowee::ui::Widget* measuredWidgetOf(lua_State* L, int index) {
     return tree->get(id);
 }
 
+void markWidgetLayoutDirty(lua_State* L) {
+    if (auto* tree = wowee::addons::getWidgetTree(L)) tree->markLayoutDirty();
+}
+
+void markWidgetDrawOrderDirty(lua_State* L) {
+    if (auto* tree = wowee::addons::getWidgetTree(L)) tree->markDrawOrderDirty();
+}
+
+void showTooltipWidget(lua_State* L, wowee::ui::Widget* w) {
+    if (!w) return;
+    if (!w->shown) {
+        w->shown = true;
+        markWidgetLayoutDirty(L);
+    } else {
+        markWidgetDrawOrderDirty(L);
+    }
+}
+
 /// A name a script handed to an anchoring call, resolved to a widget.
 ///
 /// $parent is not only markup. FrameXML writes it in runtime strings too -
@@ -1097,12 +1115,15 @@ int lua_Region_SetScale(lua_State* L) {
         const float v = static_cast<float>(luaL_optnumber(L, 2, 1.0));
         // A scale of zero collapses the frame and everything under it to
         // nothing, with no way back from Lua; WoW rejects it too.
-        if (v > 0.0f) w->scale = v;
+        if (v > 0.0f && v != w->scale) {
+            w->scale = v;
+            markWidgetLayoutDirty(L);
+        }
     }
     return 0;
 }
 int lua_Region_GetEffectiveScale(lua_State* L) {
-    const auto* w = widgetOf(L, 1);
+    const auto* w = measuredWidgetOf(L, 1);
     lua_pushnumber(L, w ? w->effScale : 1.0);
     return 1;
 }
@@ -1246,7 +1267,10 @@ int lua_ScrollFrame_SetScrollChild(lua_State* L) {
     uint32_t childId = 0;
     if (auto* w = tree->get(id)) {
         childId = lua_istable(L, 2) ? widgetIdOf(L, 2) : 0;
-        w->scrollChild = childId;
+        if (w->scrollChild != childId) {
+            w->scrollChild = childId;
+            tree->markLayoutDirty();
+        }
     }
     // The child is placed by the frame that scrolls it, which is the one thing
     // this recorded the relationship without doing.
@@ -1339,6 +1363,7 @@ int lua_ScrollFrame_SetVerticalScroll(lua_State* L) {
         const float clamped = (v < 0.0f) ? 0.0f : (v > max ? max : v);
         const bool moved = (clamped != w->scrollY);
         w->scrollY = clamped;
+        if (moved) tree->markLayoutDirty();
         // OnVerticalScroll is how the scroll bar beside the frame learns where
         // the frame now is; UIPanelScrollFrameTemplate's body sets the bar's
         // value from it. Announced only on a change, because the interface
@@ -1357,6 +1382,7 @@ int lua_ScrollFrame_SetHorizontalScroll(lua_State* L) {
         const float clamped = (v < 0.0f) ? 0.0f : (v > max ? max : v);
         const bool moved = (clamped != w->scrollX);
         w->scrollX = clamped;
+        if (moved) tree->markLayoutDirty();
         if (moved) callScriptOnTable(L, 1, "OnHorizontalScroll", clamped);
     }
     return 0;
@@ -1399,9 +1425,13 @@ int lua_CheckButton_SetChecked(lua_State* L) {
         // turned off. BagSlotButton_UpdateChecked is one: it counts the open
         // container frames and passes 0 or 1 straight in, so every bag button
         // stayed lit whether or not its bag was open.
-        w->checked = lua_isnone(L, 2)    ? true
-                   : lua_isnumber(L, 2)  ? (lua_tonumber(L, 2) != 0)
-                                         : (lua_toboolean(L, 2) != 0);
+        const bool nextChecked = lua_isnone(L, 2)   ? true
+                               : lua_isnumber(L, 2) ? (lua_tonumber(L, 2) != 0)
+                                                    : (lua_toboolean(L, 2) != 0);
+        if (nextChecked != w->checked) {
+            w->checked = nextChecked;
+            markWidgetDrawOrderDirty(L);
+        }
     }
     return 0;
 }
@@ -1432,9 +1462,13 @@ int lua_Button_SetButtonState(lua_State* L) {
     if (!w) return 0;
     const std::string state = luaL_optstring(L, 2, "NORMAL");
     using F = wowee::ui::Widget::Forced;
-    if      (state == "PUSHED")   w->forcedState = F::Pushed;
-    else if (state == "DISABLED") w->forcedState = F::Disabled;
-    else                          w->forcedState = F::Normal;
+    const F next = (state == "PUSHED")   ? F::Pushed
+                 : (state == "DISABLED") ? F::Disabled
+                                         : F::Normal;
+    if (next != w->forcedState) {
+        w->forcedState = next;
+        markWidgetDrawOrderDirty(L);
+    }
     return 0;
 }
 int lua_Button_GetButtonState(lua_State* L) {
@@ -1446,11 +1480,17 @@ int lua_Button_GetButtonState(lua_State* L) {
     return 1;
 }
 int lua_Button_LockHighlight(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) w->highlightLocked = true;
+    if (auto* w = widgetOf(L, 1); w && !w->highlightLocked) {
+        w->highlightLocked = true;
+        markWidgetDrawOrderDirty(L);
+    }
     return 0;
 }
 int lua_Button_UnlockHighlight(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) w->highlightLocked = false;
+    if (auto* w = widgetOf(L, 1); w && w->highlightLocked) {
+        w->highlightLocked = false;
+        markWidgetDrawOrderDirty(L);
+    }
     return 0;
 }
 
@@ -1459,12 +1499,17 @@ int lua_Texture_SetButtonArt(lua_State* L) {
     if (!w) return 0;
     const std::string slot = luaL_optstring(L, 2, "");
     using wowee::ui::ButtonArt;
-    if      (slot == "NormalTexture")          w->buttonArt = ButtonArt::Normal;
-    else if (slot == "PushedTexture")          w->buttonArt = ButtonArt::Pushed;
-    else if (slot == "HighlightTexture")       w->buttonArt = ButtonArt::Highlight;
-    else if (slot == "DisabledTexture")        w->buttonArt = ButtonArt::Disabled;
-    else if (slot == "CheckedTexture")         w->buttonArt = ButtonArt::Checked;
-    else if (slot == "DisabledCheckedTexture") w->buttonArt = ButtonArt::DisabledChecked;
+    ButtonArt next = w->buttonArt;
+    if      (slot == "NormalTexture")          next = ButtonArt::Normal;
+    else if (slot == "PushedTexture")          next = ButtonArt::Pushed;
+    else if (slot == "HighlightTexture")       next = ButtonArt::Highlight;
+    else if (slot == "DisabledTexture")        next = ButtonArt::Disabled;
+    else if (slot == "CheckedTexture")         next = ButtonArt::Checked;
+    else if (slot == "DisabledCheckedTexture") next = ButtonArt::DisabledChecked;
+    if (next != w->buttonArt) {
+        w->buttonArt = next;
+        markWidgetLayoutDirty(L);
+    }
     return 0;
 }
 
@@ -1514,8 +1559,10 @@ int lua_MessageFrame_AddMessage(lua_State* L) {
     else w->isMessageFrame = true;
     // UIErrorsFrame asks for insertMode="TOP", which puts a new line above the
     // ones already there rather than below them.
+    const bool wasEmpty = w->messages.empty();
     if (w->messagesInsertTop) w->messages.push_front(std::move(m));
     else                      w->messages.push_back(std::move(m));
+    if (wasEmpty) markWidgetDrawOrderDirty(L);
     while (w->messages.size() > w->maxMessages) {
         if (w->messagesInsertTop) w->messages.pop_back();
         else                      w->messages.pop_front();
@@ -1570,10 +1617,12 @@ int lua_MessageFrame_RemoveMessagesByAccessID(lua_State* L) {
     auto* w = widgetOf(L, 1);
     if (!w) return 0;
     const double id = luaL_optnumber(L, 2, 0.0);
+    const bool wasEmpty = w->messages.empty();
     for (auto it = w->messages.begin(); it != w->messages.end();) {
         if (it->accessId == id) it = w->messages.erase(it);
         else                    ++it;
     }
+    if (!wasEmpty && w->messages.empty()) markWidgetDrawOrderDirty(L);
     return 0;
 }
 
@@ -1584,7 +1633,13 @@ int lua_MessageFrame_RemoveMessagesByAccessID(lua_State* L) {
 /// sent stayed on screen until a hundred and twenty-eight had piled up.
 int lua_FontString_SetWordWrap(lua_State* L) {
     auto* w = widgetOf(L, 1);
-    if (w) w->wordWrap = lua_toboolean(L, 2) != 0;
+    if (w) {
+        const bool next = lua_toboolean(L, 2) != 0;
+        if (next != w->wordWrap) {
+            w->wordWrap = next;
+            markWidgetLayoutDirty(L);
+        }
+    }
     return 0;
 }
 int lua_FontString_CanWordWrap(lua_State* L) {
@@ -1594,7 +1649,13 @@ int lua_FontString_CanWordWrap(lua_State* L) {
 }
 int lua_FontString_SetNonSpaceWrap(lua_State* L) {
     auto* w = widgetOf(L, 1);
-    if (w) w->nonSpaceWrap = lua_toboolean(L, 2) != 0;
+    if (w) {
+        const bool next = lua_toboolean(L, 2) != 0;
+        if (next != w->nonSpaceWrap) {
+            w->nonSpaceWrap = next;
+            markWidgetLayoutDirty(L);
+        }
+    }
     return 0;
 }
 
@@ -1686,7 +1747,9 @@ int lua_Tooltip_AddLine(lua_State* L) {
     // call and dropped, and FrameXML passes it on every line of prose.
     line.wrap = lua_toboolean(L, 6) != 0;
     w->isTooltip = true;
+    const bool wasEmpty = w->tooltipLines.empty();
     w->tooltipLines.push_back(std::move(line));
+    if (wasEmpty) markWidgetDrawOrderDirty(L);
     return 0;
 }
 /// GameTooltip:SetFrameStack(showHidden) - what is under the cursor.
@@ -1757,6 +1820,7 @@ int lua_Tooltip_SetFrameStack(lua_State* L) {
 
     w->isTooltip = true;
     w->tooltipLines.clear();
+    markWidgetDrawOrderDirty(L);
     auto line = [&](std::string text, float r, float g, float b) {
         wowee::ui::Widget::TooltipLine tl;
         tl.left = std::move(text);
@@ -1816,7 +1880,9 @@ int lua_Tooltip_AddDoubleLine(lua_State* L) {
     line.rc[2] = colour(9);
     line.rc[3] = 1.0f;
     w->isTooltip = true;
+    const bool wasEmpty = w->tooltipLines.empty();
     w->tooltipLines.push_back(std::move(line));
+    if (wasEmpty) markWidgetDrawOrderDirty(L);
     return 0;
 }
 /// SetOwner(frame, anchor) - where the tooltip goes, relative to what it is
@@ -1833,8 +1899,9 @@ int lua_Tooltip_SetOwner(lua_State* L) {
     auto* w = tree->get(id);
     if (!w) return 0;
     w->isTooltip = true;
-    // Cleared here, because SetOwner is what precedes a fresh set of lines.
+    const bool wasEmpty = w->tooltipLines.empty();
     w->tooltipLines.clear();
+    if (!wasEmpty) markWidgetDrawOrderDirty(L);
 
     // Remembered, because IsOwned reads it and nothing wrote it - so every
     // check answered false and a tooltip outlived the frame it belonged to.
@@ -1935,7 +2002,7 @@ int lua_Tooltip_SetText(lua_State* L) {
     // between the colour and the flag.
     line.wrap = lua_toboolean(L, 7) != 0;
     w->tooltipLines.push_back(std::move(line));
-    w->shown = true;
+    showTooltipWidget(L, w);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -2016,7 +2083,7 @@ static bool fillQuestTooltip(wowee::ui::Widget* w, game::GameHandler* gh,
     return true;
 }
 
-static bool fillSpellTooltip(wowee::ui::Widget* w, game::GameHandler* gh,
+static bool fillSpellTooltip(lua_State* L, wowee::ui::Widget* w, game::GameHandler* gh,
                              uint32_t spellId) {
     if (!w || !gh || spellId == 0) return false;
     const std::string& name = gh->getSpellName(spellId);
@@ -2063,7 +2130,7 @@ static bool fillSpellTooltip(wowee::ui::Widget* w, game::GameHandler* gh,
         w->tooltipLines.back().wrap = true;
     }
 
-    w->shown = true;
+    showTooltipWidget(L, w);
     return true;
 }
 
@@ -2087,7 +2154,7 @@ int lua_Tooltip_SetAction(lua_State* L) {
         return 1;
     }
     if (action.type == game::ActionBarSlot::SPELL) {
-        lua_pushboolean(L, fillSpellTooltip(w, gh, action.id) ? 1 : 0);
+        lua_pushboolean(L, fillSpellTooltip(L, w, gh, action.id) ? 1 : 0);
         return 1;
     }
     // A macro is the third kind a slot can hold and it has no tooltip of its
@@ -2178,7 +2245,7 @@ int lua_Tooltip_SetHyperlink(lua_State* L) {
 
     bool filled = false;
     if (kind == "spell" || kind == "enchant" || kind == "talent")
-        filled = fillSpellTooltip(w, gh, id);
+        filled = fillSpellTooltip(L, w, gh, id);
     else if (kind == "item") {
         filled = fillItemTooltipById(L, gh, id);
         if (filled) appendEnchantLineById(w, gh, enchantId);
@@ -2186,8 +2253,10 @@ int lua_Tooltip_SetHyperlink(lua_State* L) {
         // name into a tooltip, and the miss is exactly when it is needed.
         gh->ensureItemInfo(id);
     }
-    else if (kind == "quest")
+    else if (kind == "quest") {
         filled = fillQuestTooltip(w, gh, id);
+        if (filled) markWidgetDrawOrderDirty(L);
+    }
 
     // Kept whole, so the refresh below rebuilds the item that was linked
     // rather than the template behind it, and set even when nothing could be
@@ -2209,7 +2278,7 @@ int lua_Tooltip_SetSpellByID(lua_State* L) {
     auto* w = widgetOf(L, 1);
     auto* gh = wowee::addons::getGameHandler(L);
     const uint32_t id = static_cast<uint32_t>(luaL_optnumber(L, 2, 0));
-    lua_pushboolean(L, fillSpellTooltip(w, gh, id) ? 1 : 0);
+    lua_pushboolean(L, fillSpellTooltip(L, w, gh, id) ? 1 : 0);
     return 1;
 }
 
@@ -2234,7 +2303,7 @@ int lua_Tooltip_SetGlyph(lua_State* L) {
     if (glyphId == 0) { lua_pushboolean(L, 0); return 1; }
     gh->ensureGlyphPropertiesLoaded();
     const uint32_t spellId = gh->getGlyphSpellId(glyphId);
-    lua_pushboolean(L, spellId && fillSpellTooltip(w, gh, spellId) ? 1 : 0);
+    lua_pushboolean(L, spellId && fillSpellTooltip(L, w, gh, spellId) ? 1 : 0);
     return 1;
 }
 
@@ -2284,6 +2353,7 @@ int lua_Tooltip_SetEquipmentSet(lua_State* L) {
 
     w->isTooltip = true;
     w->tooltipLines.clear();
+    markWidgetDrawOrderDirty(L);
     auto line = [&](std::string text, float r, float g, float b) {
         wowee::ui::Widget::TooltipLine tl;
         tl.left = std::move(text);
@@ -2330,7 +2400,7 @@ int lua_Tooltip_SetQuestLogRewardSpell(lua_State* L) {
         if (const auto* q = wowee::addons::questAtLogRow(gh, gh->getSelectedQuestLogIndex()))
             spellId = q->rewardSpellId;
     }
-    lua_pushboolean(L, spellId && fillSpellTooltip(w, gh, spellId) ? 1 : 0);
+    lua_pushboolean(L, spellId && fillSpellTooltip(L, w, gh, spellId) ? 1 : 0);
     return 1;
 }
 
@@ -2396,7 +2466,7 @@ int lua_Tooltip_SetTalent(lua_State* L) {
         w->tooltipLines.push_back(std::move(desc));
     }
 
-    w->shown = true;
+    showTooltipWidget(L, w);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -2442,7 +2512,7 @@ int lua_Tooltip_SetTradeSkillItem(lua_State* L) {
         desc.wrap = true;  // prose; see fillSpellTooltip
         w->tooltipLines.push_back(std::move(desc));
     }
-    w->shown = true;
+    showTooltipWidget(L, w);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -2568,7 +2638,7 @@ int lua_Tooltip_SetUnit(lua_State* L) {
         }
     }
 
-    w->shown = true;
+    showTooltipWidget(L, w);
     // The unit counterpart of fireTooltipSetItem, and it was the one of the
     // pair that was never fired. GameTooltip declares
     //
@@ -2601,7 +2671,7 @@ static void fillItemTooltip(wowee::ui::Widget* w, const game::ItemDef& item,
     // sets an owner, calls SetBagItem and stops - there is no Show anywhere in
     // it, so a tooltip that only filled itself in stayed hidden and hovering a
     // bag said nothing.
-    w->shown = true;
+    showTooltipWidget(L, w);
     w->tooltipLines.clear();
     wowee::ui::Widget::TooltipLine title;
     // The suffix an instance rolled, which is part of the name a player reads:
@@ -2783,7 +2853,7 @@ static bool fillItemTooltipById(lua_State* L, game::GameHandler* gh,
         if (lua_pcall(L, 2, 1, 0) == 0) {
             const bool ok = lua_toboolean(L, -1) != 0;
             lua_settop(L, top);
-            if (ok) { w->shown = true; fireTooltipSetItem(L); return true; }
+            if (ok) { showTooltipWidget(L, w); fireTooltipSetItem(L); return true; }
             // Nothing written, so leave the frame as the fallback finds it.
             w->tooltipLines.clear();
         } else {
@@ -3153,8 +3223,12 @@ int lua_Tooltip_SetBagItem(lua_State* L) {
         // caller that shows the tooltip anyway - which is what a bag window
         // does, one call for every slot it draws - showed the last item's
         // tooltip over an empty square.
+        const bool wasShown = w->shown;
+        const bool hadLines = !w->tooltipLines.empty();
         w->tooltipLines.clear();
         w->shown = false;
+        if (wasShown) markWidgetLayoutDirty(L);
+        else if (hadLines) markWidgetDrawOrderDirty(L);
         lua_pushboolean(L, 0);
         return 1;
     }
@@ -3205,7 +3279,10 @@ int lua_Tooltip_SetGuildBankItem(lua_State* L) {
 }
 
 int lua_Tooltip_ClearLines(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) w->tooltipLines.clear();
+    if (auto* w = widgetOf(L, 1); w && !w->tooltipLines.empty()) {
+        w->tooltipLines.clear();
+        markWidgetDrawOrderDirty(L);
+    }
     // And what the tooltip was showing, which is a different question from
     // what is written in it.
     //
@@ -3234,7 +3311,12 @@ int lua_Tooltip_NumLines(lua_State* L) {
 }
 
 int lua_MessageFrame_Clear(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) { w->messages.clear(); w->messageScroll = 0; }
+    if (auto* w = widgetOf(L, 1)) {
+        const bool hadMessages = !w->messages.empty();
+        w->messages.clear();
+        w->messageScroll = 0;
+        if (hadMessages) markWidgetDrawOrderDirty(L);
+    }
     return 0;
 }
 /// GetNumMessages([accessID]) - how many lines, or how many belonging to one
@@ -3377,6 +3459,7 @@ int lua_Button_Enable(lua_State* L) {
     auto* w = widgetOf(L, 1);
     if (!w || w->enabled) return 0;
     w->enabled = true;
+    markWidgetDrawOrderDirty(L);
     lua_getfield(L, 1, "__scripts");
     if (lua_istable(L, -1)) {
         lua_getfield(L, -1, "OnEnable");
@@ -3394,6 +3477,7 @@ int lua_Button_Disable(lua_State* L) {
     auto* w = widgetOf(L, 1);
     if (!w || !w->enabled) return 0;
     w->enabled = false;
+    markWidgetDrawOrderDirty(L);
     lua_getfield(L, 1, "__scripts");
     if (lua_istable(L, -1)) {
         lua_getfield(L, -1, "OnDisable");
@@ -3547,6 +3631,7 @@ int lua_Region_Show(lua_State* L) {
         }
         becameShown = !w->shown;
         w->shown = true;
+        if (becameShown) markWidgetLayoutDirty(L);
     }
     lua_pushboolean(L, 1); lua_setfield(L, 1, "__visible");
     // A frame shown to play a model animation has already finished it.
@@ -3639,6 +3724,7 @@ int lua_Region_Hide(lua_State* L) {
             lua_pushnil(L);
             lua_setfield(L, 1, "__owner");
         }
+        if (w->shown) markWidgetLayoutDirty(L);
         w->shown = false;
     }
     lua_pushboolean(L, 0); lua_setfield(L, 1, "__visible");
@@ -3678,7 +3764,11 @@ int lua_Region_IsVisible(lua_State* L) {
 }
 int lua_Region_SetAlpha(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        w->alpha = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+        const float next = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+        if (next != w->alpha) {
+            w->alpha = next;
+            markWidgetLayoutDirty(L);
+        }
         w->ownFontAlpha = true;
     }
     return 0;
@@ -3694,15 +3784,22 @@ int lua_Texture_SetTexture(lua_State* L) {
     auto* w = widgetOf(L, 1);
     if (!w) return 0;
     if (lua_isnumber(L, 2)) {
+        const bool wasSolid = w->solidColor;
+        const bool hadPath = !w->texturePath.empty();
         w->solidColor = true;
         w->texturePath.clear();
         w->color[0] = static_cast<float>(lua_tonumber(L, 2));
         w->color[1] = static_cast<float>(luaL_optnumber(L, 3, 0.0));
         w->color[2] = static_cast<float>(luaL_optnumber(L, 4, 0.0));
         w->color[3] = static_cast<float>(alphaArg(L, 5));
+        if (!wasSolid || hadPath) markWidgetLayoutDirty(L);
     } else {
+        const bool wasSolid = w->solidColor;
+        const char* nextPath = luaL_optstring(L, 2, "");
+        const bool pathChanged = (w->texturePath != nextPath);
         w->solidColor = false;
-        w->texturePath = luaL_optstring(L, 2, "");
+        w->texturePath = nextPath;
+        if (wasSolid || pathChanged) markWidgetLayoutDirty(L);
     }
     lua_pushnumber(L, 1);  // the client's "it loaded"; the file is read later here
     return 1;
@@ -3776,9 +3873,17 @@ int lua_Region_SetDrawLayer(lua_State* L) {
         // in the interface declare it and the cast bar is one of them: it asks
         // for BORDER so that its own dark backing, which is BACKGROUND, stays
         // behind the fill rather than over it.
-        if (w->isStatusBar) w->barLayer = layer;
-        else                w->layer = layer;
-        w->subLevel = static_cast<int>(luaL_optnumber(L, 3, 0));
+        const int nextSub = static_cast<int>(luaL_optnumber(L, 3, 0));
+        bool changed = (nextSub != w->subLevel);
+        if (w->isStatusBar) {
+            changed = changed || (layer != w->barLayer);
+            w->barLayer = layer;
+        } else {
+            changed = changed || (layer != w->layer);
+            w->layer = layer;
+        }
+        w->subLevel = nextSub;
+        if (changed) markWidgetDrawOrderDirty(L);
     }
     return 0;
 }
@@ -3829,8 +3934,12 @@ int lua_Frame_IsMouseEnabled(lua_State* L) {
 
 int lua_Frame_SetFrameStrata(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        w->strata = wowee::ui::parseStrata(luaL_optstring(L, 2, "MEDIUM"));
-        w->strataExplicit = true;
+        const auto next = wowee::ui::parseStrata(luaL_optstring(L, 2, "MEDIUM"));
+        if (!w->strataExplicit || next != w->strata) {
+            w->strata = next;
+            w->strataExplicit = true;
+            markWidgetLayoutDirty(L);
+        }
     }
     return 0;
 }
@@ -3860,11 +3969,15 @@ int lua_Frame_SetFrameLevel(lua_State* L) {
     // a child's level is relative to its parent. Raising a window by hand and
     // raising it by clicking it must leave the same arrangement behind.
     if (tree && id) tree->shiftExplicitLevels(id, wanted - w->effLevel);
+    const auto* parent = tree ? tree->get(w->parent) : nullptr;
+    const bool nextBelow = parent && wanted < parent->effLevel;
+    const bool changed = !w->levelExplicit || wanted != w->level ||
+                         wanted != w->effLevel || nextBelow != w->levelBelowParent;
     w->level = wanted;
     w->effLevel = wanted;
     w->levelExplicit = true;
-    const auto* parent = tree ? tree->get(w->parent) : nullptr;
-    w->levelBelowParent = parent && wanted < parent->effLevel;
+    w->levelBelowParent = nextBelow;
+    if (changed) markWidgetLayoutDirty(L);
     return 0;
 }
 int lua_FontString_SetText(lua_State* L) {
@@ -3878,7 +3991,17 @@ int lua_FontString_SetText(lua_State* L) {
     // chatconfigframe's whole OnEvent.
     const char* text = lua_isstring(L, 2) ? lua_tostring(L, 2) : "";
     const std::string shown = wowee::ui::resolvePluralEscapes(text);
-    if (auto* w = widgetOf(L, 1)) w->text = shown;
+    if (auto* w = widgetOf(L, 1); w && w->text != shown) {
+        const bool wasEmpty = w->text.empty();
+        const bool isEmpty = shown.empty();
+        w->text = shown;
+        const bool fixedFontString =
+            (w->kind == wowee::ui::WidgetKind::FontString) &&
+            !w->wrapsToWidth && !w->autoSized &&
+            w->width > 0.0f && w->height > 0.0f;
+        if (!fixedFontString) markWidgetLayoutDirty(L);
+        else if (wasEmpty != isEmpty) markWidgetDrawOrderDirty(L);
+    }
     // GetText answers what was set, not what is drawn. WoW resolves the escape
     // on the way to the screen and hands the original back, and FrameXML reads
     // its own labels back in a few places to re-format them.
@@ -3994,8 +4117,11 @@ std::string outlineFromFlags(std::string_view flags) {
 
 int lua_FontString_SetFont(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
+        bool layoutChanged = false;
         if (lua_isstring(L, 2)) {
-            w->fontFace = lua_tostring(L, 2);
+            const char* face = lua_tostring(L, 2);
+            layoutChanged = layoutChanged || (w->fontFace != face);
+            w->fontFace = face;
             w->ownFontFace = w->ownFontOutline = true;
         }
         if (const char* flags = lua_isstring(L, 4) ? lua_tostring(L, 4) : nullptr) {
@@ -4006,9 +4132,12 @@ int lua_FontString_SetFont(lua_State* L) {
         // needs a font atlas rebuild, which cannot happen mid-frame.
         const double h = luaL_optnumber(L, 3, 0.0);
         if (h > 0.0) {
-            w->fontHeight = static_cast<float>(h);
+            const float nextH = static_cast<float>(h);
+            layoutChanged = layoutChanged || (w->fontHeight != nextH);
+            w->fontHeight = nextH;
             w->ownFontHeight = true;
         }
+        if (layoutChanged) markWidgetLayoutDirty(L);
     }
     return 0;
 }
@@ -4137,7 +4266,11 @@ int lua_FontString_GetSpacing(lua_State* L) {
 
 int lua_FontString_SetSpacing(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        w->lineSpacing = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        const float next = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        if (next != w->lineSpacing) {
+            w->lineSpacing = next;
+            markWidgetLayoutDirty(L);
+        }
         w->ownFontSpacing = true;
     }
     return 0;
@@ -4220,7 +4353,11 @@ int lua_FontString_SetTextHeight(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
         const double h = luaL_optnumber(L, 2, 0.0);
         if (h > 0.0) {
-            w->fontHeight = static_cast<float>(h);
+            const float nextH = static_cast<float>(h);
+            if (nextH != w->fontHeight) {
+                w->fontHeight = nextH;
+                markWidgetLayoutDirty(L);
+            }
             w->ownFontHeight = true;
         }
     }
@@ -4478,8 +4615,13 @@ void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
 /// leave the movement behind after the animation stopped.
 int lua_wowee_setAnimOffset(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        w->animOffsetX = static_cast<float>(luaL_optnumber(L, 2, 0.0));
-        w->animOffsetY = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+        const float nx = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        const float ny = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+        if (nx != w->animOffsetX || ny != w->animOffsetY) {
+            w->animOffsetX = nx;
+            w->animOffsetY = ny;
+            markWidgetLayoutDirty(L);
+        }
     }
     return 0;
 }
@@ -4624,7 +4766,11 @@ int lua_StatusBar_GetCurrentValue(lua_State* L) {
 }
 int lua_StatusBar_SetDisplayValue(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        w->barValue = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        const float next = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        if (next != w->barValue) {
+            w->barValue = next;
+            if (w->isSlider && w->thumbRegion != 0) markWidgetLayoutDirty(L);
+        }
     }
     return 0;
 }
@@ -4792,8 +4938,10 @@ int lua_Frame_SetDrawLayerEnabled(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
         const auto bit = static_cast<uint8_t>(
             1u << static_cast<unsigned>(wowee::ui::parseDrawLayer(luaL_optstring(L, 2, ""))));
+        const uint8_t prev = w->disabledLayers;
         if (lua_toboolean(L, 3)) w->disabledLayers &= static_cast<uint8_t>(~bit);
         else w->disabledLayers |= bit;
+        if (w->disabledLayers != prev) markWidgetDrawOrderDirty(L);
     }
     return 0;
 }
@@ -4841,7 +4989,13 @@ int lua_Frame_Lower(lua_State* L) {
 }
 
 int lua_Frame_SetClampedToScreen(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) w->clampedToScreen = lua_toboolean(L, 2) != 0;
+    if (auto* w = widgetOf(L, 1)) {
+        const bool next = lua_toboolean(L, 2) != 0;
+        if (next != w->clampedToScreen) {
+            w->clampedToScreen = next;
+            markWidgetLayoutDirty(L);
+        }
+    }
     return 0;
 }
 int lua_Frame_IsClampedToScreen(lua_State* L) {
@@ -4861,10 +5015,18 @@ int lua_Frame_IsClampedToScreen(lua_State* L) {
 int lua_Frame_SetClampRectInsets(lua_State* L) {
     auto* w = widgetOf(L, 1);
     if (!w) return 0;
-    w->clampInsetL = static_cast<float>(luaL_optnumber(L, 2, 0.0));
-    w->clampInsetR = static_cast<float>(luaL_optnumber(L, 3, 0.0));
-    w->clampInsetT = static_cast<float>(luaL_optnumber(L, 4, 0.0));
-    w->clampInsetB = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    const float l = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+    const float r = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+    const float t = static_cast<float>(luaL_optnumber(L, 4, 0.0));
+    const float b = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    if (l != w->clampInsetL || r != w->clampInsetR ||
+        t != w->clampInsetT || b != w->clampInsetB) {
+        w->clampInsetL = l;
+        w->clampInsetR = r;
+        w->clampInsetT = t;
+        w->clampInsetB = b;
+        markWidgetLayoutDirty(L);
+    }
     return 0;
 }
 
@@ -4872,10 +5034,16 @@ int lua_Frame_SetBackdrop(lua_State* L) {
     auto* w = widgetOf(L, 1);
     if (!w) return 0;
     if (!lua_istable(L, 2)) {          // SetBackdrop(nil) clears it
-        w->hasBackdrop = false;
+        if (w->hasBackdrop) {
+            w->hasBackdrop = false;
+            markWidgetDrawOrderDirty(L);
+        }
         return 0;
     }
-    w->hasBackdrop = true;
+    if (!w->hasBackdrop) {
+        w->hasBackdrop = true;
+        markWidgetDrawOrderDirty(L);
+    }
     auto str = [&](const char* key, std::string& out) {
         lua_getfield(L, 2, key);
         if (lua_isstring(L, -1)) out = lua_tostring(L, -1);
@@ -4977,8 +5145,13 @@ int lua_Frame_GetBackdropBorderColor(lua_State* L) {
 
 int lua_StatusBar_SetMinMaxValues(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        w->barMin = static_cast<float>(luaL_optnumber(L, 2, 0.0));
-        w->barMax = static_cast<float>(luaL_optnumber(L, 3, 1.0));
+        const float minV = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        const float maxV = static_cast<float>(luaL_optnumber(L, 3, 1.0));
+        if (minV != w->barMin || maxV != w->barMax) {
+            w->barMin = minV;
+            w->barMax = maxV;
+            if (w->isSlider && w->thumbRegion != 0) markWidgetLayoutDirty(L);
+        }
     }
     return 0;
 }
@@ -4994,6 +5167,7 @@ int lua_StatusBar_SetValue(lua_State* L) {
     const float value = static_cast<float>(luaL_optnumber(L, 2, 0.0));
     const bool changed = (value != w->barValue);
     w->barValue = value;
+    if (changed && w->isSlider && w->thumbRegion != 0) markWidgetLayoutDirty(L);
 
     // A value set from code fires OnValueChanged, as in WoW - for a status bar
     // as well as a slider. The note here used to say a status bar does not,
@@ -5453,8 +5627,12 @@ int lua_EditBox_GetUTF8CursorPosition(lua_State* L) {
 
 int lua_Cooldown_SetCooldown(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        w->cooldownStart = luaL_optnumber(L, 2, 0.0);
-        w->cooldownDuration = luaL_optnumber(L, 3, 0.0);
+        const double start = luaL_optnumber(L, 2, 0.0);
+        const double dur = luaL_optnumber(L, 3, 0.0);
+        const bool wasActive = w->cooldownDuration > 0.0;
+        w->cooldownStart = start;
+        w->cooldownDuration = dur;
+        if ((dur > 0.0) != wasActive) markWidgetDrawOrderDirty(L);
     }
     return 0;
 }
@@ -5466,7 +5644,12 @@ int lua_Cooldown_GetCooldownTimes(lua_State* L) {
     return 2;
 }
 int lua_Cooldown_Clear(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) { w->cooldownStart = 0.0; w->cooldownDuration = 0.0; }
+    if (auto* w = widgetOf(L, 1)) {
+        const bool wasActive = w->cooldownDuration > 0.0;
+        w->cooldownStart = 0.0;
+        w->cooldownDuration = 0.0;
+        if (wasActive) markWidgetDrawOrderDirty(L);
+    }
     return 0;
 }
 
@@ -5491,7 +5674,10 @@ int lua_Slider_GetValueStep(lua_State* L) {
 static int setColorRole(lua_State* L, wowee::ui::Widget::ColorRole role) {
     auto* tree = wowee::addons::getWidgetTree(L);
     if (!tree) return 0;
-    if (auto* region = tree->get(widgetIdOf(L, 2))) region->colorRole = role;
+    if (auto* region = tree->get(widgetIdOf(L, 2)); region && region->colorRole != role) {
+        region->colorRole = role;
+        tree->markDrawOrderDirty();
+    }
     return 0;
 }
 int lua_ColorSelect_SetWheelTexture(lua_State* L) {
@@ -5524,7 +5710,10 @@ int lua_Slider_SetThumbTexture(lua_State* L) {
             // layout has to move along the track, since a <ThumbTexture>
             // carries a size and no anchors and would otherwise sit centred on
             // the bar forever.
-            w->thumbRegion = tid;
+            if (w->thumbRegion != tid) {
+                w->thumbRegion = tid;
+                if (auto* tree = wowee::addons::getWidgetTree(L)) tree->markLayoutDirty();
+            }
         }
     }
     return 0;
@@ -5537,11 +5726,13 @@ int lua_StatusBar_GetValue(lua_State* L) {
 }
 int lua_StatusBar_SetStatusBarTexture(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
+        const bool wasEmpty = w->barTexture.empty();
         // Takes a path or an existing texture object, and addons use both.
         if (lua_isstring(L, 2)) w->barTexture = lua_tostring(L, 2);
         else if (lua_istable(L, 2)) {
             if (auto* tex = widgetOf(L, 2)) w->barTexture = tex->texturePath;
         }
+        if (w->barTexture.empty() != wasEmpty) markWidgetDrawOrderDirty(L);
     }
     return 0;
 }
@@ -11859,6 +12050,7 @@ void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons butt
                 }
                 if (value != w->barValue) {
                     w->barValue = value;
+                    if (w->thumbRegion != 0) widgets_.markLayoutDirty();
                     // With the value, because that is the argument the handler
                     // names and uses: UIPanelScrollBarTemplate's body is
                     // self:GetParent():SetVerticalScroll(value), and a nil

@@ -168,6 +168,7 @@ TEST_CASE("Hiding a frame hides everything under it", "[widget][layout]") {
     REQUIRE(tree.drawOrder().size() == 1);
 
     tree.get(parent)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().empty());
 }
@@ -259,6 +260,7 @@ TEST_CASE("Nothing to draw is not drawn", "[widget][draworder]") {
 
     // A solid colour counts as a source even with no file behind it.
     tree.get(empty)->solidColor = true;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().size() == 1);
 }
@@ -276,6 +278,7 @@ TEST_CASE("A cooldown frame is drawn while its cooldown runs", "[widget][draword
 
     tree.get(cd)->cooldownStart = 10.0;
     tree.get(cd)->cooldownDuration = 6.0;
+    tree.markDrawOrderDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().size() == 1);
     REQUIRE(tree.drawOrder()[0] == tree.get(cd));
@@ -365,6 +368,7 @@ TEST_CASE("A hidden frame cannot be clicked", "[widget][hittest]") {
     REQUIRE(tree.hitTest(50.0f, 50.0f) == f);
 
     tree.get(f)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.hitTest(50.0f, 50.0f) == 0);
 }
@@ -382,6 +386,7 @@ TEST_CASE("The frame drawn on top is the frame that gets the click",
 
     // With strata equal, the later frame is on top and takes it.
     tree.get(high)->strata = FrameStrata::Low;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.hitTest(50.0f, 50.0f) == high);
     REQUIRE(low != high);
@@ -426,6 +431,7 @@ TEST_CASE("A frame with a backdrop draws; a bare frame does not",
 
     tree.get(f)->hasBackdrop = true;
     tree.get(f)->bgFile = "Interface\\Tooltips\\UI-Tooltip-Background";
+    tree.markDrawOrderDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().size() == 1);
     REQUIRE(tree.drawOrder()[0]->id == f);
@@ -495,6 +501,7 @@ TEST_CASE("A status bar with no texture and no backdrop is not drawn",
     REQUIRE(tree.drawOrder().empty());
 
     tree.get(b)->barTexture = "bar.blp";
+    tree.markDrawOrderDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().size() == 1);
 }
@@ -640,6 +647,7 @@ TEST_CASE("A scroll frame is a window onto a taller child", "[widget][scroll]") 
     const float unscrolled = tree.get(child)->bottom;
 
     tree.get(frame)->scrollY = 50.0f;
+    tree.markLayoutDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE(tree.get(child)->bottom == Catch::Approx(unscrolled + 50.0f));
 
@@ -722,6 +730,7 @@ TEST_CASE("Scrolled out of sight is out of reach", "[widget][scroll][hittest]") 
 
     // Scrolled far enough, the same entry comes into the window and answers.
     tree.get(scroll)->scrollY = 200.0f;
+    tree.markLayoutDirty();
     tree.layout(1024.0f, 768.0f);
     const Widget* moved = tree.get(entry);
     REQUIRE(tree.hitTest(50.0f, moved->bottom + 10.0f) == entry);
@@ -770,12 +779,14 @@ TEST_CASE("Visibility is a state to be noticed, not an event to be sent",
 
     // Only the panel is hidden; the child is still shown in its own right.
     tree.get(panel)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE_FALSE(tree.get(panel)->visible);
     REQUIRE_FALSE(tree.get(inner)->visible);
     REQUIRE(tree.get(inner)->shown);
 
     tree.get(panel)->shown = true;
+    tree.markLayoutDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE(tree.get(inner)->visible);
 }
@@ -833,6 +844,7 @@ TEST_CASE("A button shows one state texture, not all of them",
 
     // Disabled: only the disabled art, and no highlight however hovered.
     tree.get(button)->enabled = false;
+    tree.markDrawOrderDirty();
     tree.setInteraction(button, 0);
     tree.layout(1024.0f, 768.0f);
     REQUIRE(drawn(disabled));
@@ -876,6 +888,7 @@ TEST_CASE("A state the interface asked for outlasts the cursor",
 
     // Released again, and the cursor still elsewhere.
     tree.get(button)->forcedState = Widget::Forced::Normal;
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE(drawn(normal));
     REQUIRE_FALSE(drawn(pushed));
@@ -883,9 +896,11 @@ TEST_CASE("A state the interface asked for outlasts the cursor",
     // A locked highlight stays lit without the cursor; a forced-disabled
     // button puts it out again, since disabled art replaces the lot.
     tree.get(button)->highlightLocked = true;
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE(drawn(highlight));
     tree.get(button)->forcedState = Widget::Forced::Disabled;
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE_FALSE(drawn(highlight));
 }
@@ -981,6 +996,7 @@ TEST_CASE("A message frame keeps its lines and drops the oldest",
 
     // Emptied, it goes back to painting nothing.
     w->messages.clear();
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     drawn = false;
     for (const Widget* d : tree.drawOrder()) if (d->id == chat) drawn = true;
@@ -1007,6 +1023,7 @@ TEST_CASE("A tooltip with lines paints; an empty one does not",
     REQUIRE_FALSE(drawn);
 
     w->tooltipLines.push_back({"Thunderfury", "", {1,1,1,1}, {1,1,1,1}});
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     for (const Widget* d : tree.drawOrder()) if (d->id == tip) drawn = true;
     REQUIRE(drawn);
@@ -1523,6 +1540,7 @@ TEST_CASE("A child with its own level still follows when the parent is raised",
     // What RaiseFrameLevelByTwo does.
     tree.get(inner)->level = tree.get(inner)->effLevel + 2;
     tree.get(inner)->levelExplicit = true;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     const int before = tree.get(inner)->effLevel - tree.get(win)->effLevel;
 
@@ -1755,6 +1773,7 @@ TEST_CASE("a hidden ancestor stops the chain as well as the drawing",
     REQUIRE(tree.get(driver)->visibleChain);
 
     tree.get(window)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     CHECK_FALSE(tree.get(driver)->visibleChain);
     CHECK_FALSE(tree.get(driver)->visible);
@@ -1836,6 +1855,7 @@ TEST_CASE("a texture the client renders into is drawn without a file",
     CHECK_FALSE(drawn);            // no file and no handle: nothing to draw
 
     tree.get(live)->externalTexture = 0xABCD;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     drawn = false;
     for (const Widget* w : tree.drawOrder()) drawn |= (w->id == live);
@@ -1926,6 +1946,7 @@ TEST_CASE("The screen sits above UIParent so a frame can leave it",
 
     // So hiding UIParent takes one down and leaves the other standing.
     tree.get(tree.uiParentId())->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     CHECK(tree.get(child)->visible == false);
     CHECK(tree.get(loose)->visible == true);
@@ -2517,6 +2538,7 @@ TEST_CASE("An unanchored frame hides only what is positioned by it", "[widget][l
     CHECK(tree.get(elsewhere)->visible);
 
     tree.get(holder)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     CHECK_FALSE(tree.get(elsewhere)->visible);
 }
@@ -2650,10 +2672,12 @@ TEST_CASE("A slider's thumb sits where its value says", "[widget][slider]") {
     REQUIRE(t->bottom + t->rectH == Catch::Approx(549.0f));
 
     b->barValue = 100.0f;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(t->bottom == Catch::Approx(398.5f));           // dead centre
 
     b->barValue = 200.0f;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(t->bottom == Catch::Approx(272.0f));           // grip bottom == track bottom
 
@@ -2668,9 +2692,11 @@ TEST_CASE("A slider's thumb sits where its value says", "[widget][slider]") {
         t->width = 24.0f;
         t->height = 18.0f;
         b->barValue = 0.0f;
+        tree.markLayoutDirty();
         tree.layout(kScreenW, kScreenH);
         REQUIRE(t->left == Catch::Approx(0.0f));
         b->barValue = 200.0f;
+        tree.markLayoutDirty();
         tree.layout(kScreenW, kScreenH);
         REQUIRE(t->left == Catch::Approx(253.0f));
     }
@@ -2712,6 +2738,7 @@ TEST_CASE("A scroll child's reach is its contents, not its declared size",
         // A pool of buttons parked out of the way would otherwise scroll the
         // view into empty space.
         tree.get(tall)->shown = false;
+        tree.markLayoutDirty();
         tree.layout(kScreenW, kScreenH);
         float w2 = 0.0f, h2 = 0.0f;
         tree.scrollContentExtent(child, w2, h2);
@@ -2722,6 +2749,7 @@ TEST_CASE("A scroll child's reach is its contents, not its declared size",
         // A HybridScrollFrame sets the child's height from its rows; this may
         // only ever report more room than declared, never less.
         tree.get(tall)->height = 20.0f;
+        tree.markLayoutDirty();
         tree.layout(kScreenW, kScreenH);
         float w3 = 0.0f, h3 = 0.0f;
         tree.scrollContentExtent(child, w3, h3);
@@ -2932,6 +2960,7 @@ TEST_CASE("A SimpleHTML holding text is drawn", "[widget][simplehtml]") {
 
     SECTION("empty it is culled like any other bare frame") {
         w->text.clear();
+        tree.markDrawOrderDirty();
         tree.layout(kScreenW, kScreenH);
         bool found = false;
         for (const Widget* d : tree.drawOrder()) {
@@ -3323,4 +3352,397 @@ TEST_CASE("what hangs off an empty unanchored texture is not drawn") {
     tree.markLayoutDirty();
     tree.layout(1280.0f, 720.0f);
     CHECK(tree.get(backdrop)->visible);
+}
+
+TEST_CASE("clean frames skip the layout walk and hover rebuilds only draw order",
+          "[widget][layout][dirty]") {
+    WidgetTree tree;
+    size_t sizerCalls = 0;
+    tree.setSizer([&](Widget& w) {
+        if (w.kind == WidgetKind::FontString) {
+            ++sizerCalls;
+            w.width = static_cast<float>(w.text.size()) * 8.0f;
+            w.height = 14.0f;
+        }
+    });
+
+    const uint32_t btn = tree.create(WidgetKind::Frame, tree.uiParentId(), "Btn");
+    tree.addPoint(btn, Anchor{"BOTTOMLEFT", tree.uiParentId(), "BOTTOMLEFT", 10.0f, 10.0f});
+    tree.setWidth(btn, 100.0f);
+    tree.setHeight(btn, 30.0f);
+
+    const uint32_t normal = tree.create(WidgetKind::Texture, btn, "BtnNormal");
+    tree.get(normal)->texturePath = "normal.blp";
+    tree.get(normal)->buttonArt = ButtonArt::Normal;
+    tree.setAllPoints(normal, btn);
+
+    const uint32_t highlight = tree.create(WidgetKind::Texture, btn, "BtnHighlight");
+    tree.get(highlight)->texturePath = "highlight.blp";
+    tree.get(highlight)->buttonArt = ButtonArt::Highlight;
+    tree.setAllPoints(highlight, btn);
+
+    const uint32_t label = tree.create(WidgetKind::FontString, btn, "BtnLabel");
+    tree.get(label)->text = "OK";
+    tree.addPoint(label, Anchor{"CENTER", btn, "CENTER", 0.0f, 0.0f});
+
+    tree.layout(1280.0f, 720.0f);
+    REQUIRE(sizerCalls == 1);
+    REQUIRE(tree.cleanPasses() == 0);
+    REQUIRE(tree.totalPasses() == 1);
+
+    // Repeating layout with nothing changed skips both the walk and draw order.
+    sizerCalls = 0;
+    tree.layout(1280.0f, 720.0f);
+    CHECK(sizerCalls == 0);
+    CHECK(tree.cleanPasses() == 1);
+    CHECK(tree.totalPasses() == 2);
+
+    // Hovering updates drawOrder() without re-walking or invoking the sizer.
+    auto inDrawOrder = [&](uint32_t id) {
+        for (const Widget* w : tree.drawOrder()) {
+            if (w->id == id) return true;
+        }
+        return false;
+    };
+    CHECK_FALSE(inDrawOrder(highlight));
+
+    tree.setInteraction(btn, 0);
+    tree.layout(1280.0f, 720.0f);
+    CHECK(sizerCalls == 0);
+    CHECK(tree.cleanPasses() == 2);
+    CHECK(inDrawOrder(highlight));
+
+    // Repeating the same interaction is a no-op.
+    tree.setInteraction(btn, 0);
+    tree.layout(1280.0f, 720.0f);
+    CHECK(sizerCalls == 0);
+    CHECK(tree.cleanPasses() == 3);
+}
+
+TEST_CASE("dirty passes skip already-marked hidden subtrees without sizing them",
+          "[widget][layout][dirty]") {
+    WidgetTree tree;
+    uint32_t hiddenLabelId = 0;
+    uint32_t visibleLabelId = 0;
+    size_t hiddenSizerCalls = 0;
+    size_t visibleSizerCalls = 0;
+    tree.setSizer([&](Widget& w) {
+        if (w.id == hiddenLabelId) ++hiddenSizerCalls;
+        if (w.id == visibleLabelId) ++visibleSizerCalls;
+        if (w.kind == WidgetKind::FontString) {
+            w.width = static_cast<float>(w.text.size()) * 8.0f;
+            w.height = 14.0f;
+        }
+    });
+
+    const uint32_t hiddenPanel = tree.create(WidgetKind::Frame, tree.uiParentId(), "HiddenPanel");
+    tree.setAllPoints(hiddenPanel, tree.uiParentId());
+    hiddenLabelId = tree.create(WidgetKind::FontString, hiddenPanel, "HiddenLabel");
+    tree.get(hiddenLabelId)->text = "Hidden";
+    tree.addPoint(hiddenLabelId, Anchor{"CENTER", hiddenPanel, "CENTER", 0.0f, 0.0f});
+
+    const uint32_t hiddenSibling = tree.create(WidgetKind::FontString, tree.uiParentId(), "HiddenTopLabel");
+    tree.get(hiddenSibling)->text = "AlsoHidden";
+    tree.get(hiddenSibling)->shown = false;
+    tree.addPoint(hiddenSibling, Anchor{"TOPLEFT", tree.uiParentId(), "TOPLEFT", 0.0f, 0.0f});
+
+    const uint32_t visiblePanel = tree.create(WidgetKind::Frame, tree.uiParentId(), "VisiblePanel");
+    tree.addPoint(visiblePanel, Anchor{"BOTTOMLEFT", tree.uiParentId(), "BOTTOMLEFT", 5.0f, 5.0f});
+    tree.setWidth(visiblePanel, 120.0f);
+    tree.setHeight(visiblePanel, 40.0f);
+    visibleLabelId = tree.create(WidgetKind::FontString, visiblePanel, "VisibleLabel");
+    tree.get(visibleLabelId)->text = "Hi";
+    tree.addPoint(visibleLabelId, Anchor{"CENTER", visiblePanel, "CENTER", 0.0f, 0.0f});
+
+    tree.get(hiddenPanel)->shown = false;
+    tree.layout(1280.0f, 720.0f);
+    hiddenSizerCalls = 0;
+    visibleSizerCalls = 0;
+
+    // Dirty only the visible panel; neither hidden widget should be sized.
+    tree.setWidth(visiblePanel, 180.0f);
+    tree.layout(1280.0f, 720.0f);
+    CHECK(hiddenSizerCalls == 0);
+    CHECK(visibleSizerCalls == 1);
+
+    // Asking Lua for the hidden label's rect still resolves it on demand.
+    tree.get(hiddenLabelId)->text = "LongerHidden";
+    tree.markLayoutDirty();
+    tree.resolveWidget(hiddenLabelId);
+    CHECK(tree.get(hiddenLabelId)->rectW == Catch::Approx(12.0f * 8.0f));
+    CHECK(hiddenSizerCalls == 1);
+}
+
+TEST_CASE("visible widget anchored to a hidden frame follows it without duplicate visibleIds",
+          "[widget][layout][dirty]") {
+    WidgetTree tree;
+    // Order matters: follower is visited first, hiddenAnchor second,
+    // laterSibling third. hiddenAnchor is anchored to laterSibling, so
+    // resolving hiddenAnchor as a dependency must not push laterSibling twice.
+    const uint32_t follower = tree.create(WidgetKind::Frame, tree.uiParentId(), "Follower");
+    const uint32_t hiddenAnchor = tree.create(WidgetKind::Frame, tree.uiParentId(), "HiddenAnchor");
+    const uint32_t laterSibling = tree.create(WidgetKind::Frame, tree.uiParentId(), "LaterSibling");
+
+    tree.addPoint(laterSibling, Anchor{"BOTTOMLEFT", tree.uiParentId(), "BOTTOMLEFT", 40.0f, 60.0f});
+    tree.setWidth(laterSibling, 50.0f);
+    tree.setHeight(laterSibling, 30.0f);
+
+    tree.addPoint(hiddenAnchor, Anchor{"BOTTOMLEFT", laterSibling, "BOTTOMRIGHT", 10.0f, 0.0f});
+    tree.setWidth(hiddenAnchor, 80.0f);
+    tree.setHeight(hiddenAnchor, 20.0f);
+    tree.get(hiddenAnchor)->shown = false;
+
+    tree.addPoint(follower, Anchor{"BOTTOMLEFT", hiddenAnchor, "BOTTOMRIGHT", 5.0f, 0.0f});
+    tree.setWidth(follower, 25.0f);
+    tree.setHeight(follower, 20.0f);
+
+    tree.layout(1280.0f, 720.0f);
+    // 40 + 50 (laterSibling) + 10 (gap) + 80 (hiddenAnchor) + 5 (gap) = 185.
+    CHECK(tree.get(follower)->left == Catch::Approx(185.0f));
+
+    // Move laterSibling and widen hiddenAnchor while hiddenAnchor stays skipped.
+    tree.addPoint(laterSibling, Anchor{"BOTTOMLEFT", tree.uiParentId(), "BOTTOMLEFT", 70.0f, 60.0f});
+    tree.setWidth(hiddenAnchor, 100.0f);
+    tree.layout(1280.0f, 720.0f);
+
+    // 70 + 50 + 10 + 100 + 5 = 235.
+    CHECK(tree.get(follower)->left == Catch::Approx(235.0f));
+    CHECK_FALSE(tree.get(hiddenAnchor)->visible);
+
+    size_t seenLater = 0;
+    for (uint32_t id : tree.visibleIds()) {
+        if (id == laterSibling) ++seenLater;
+    }
+    CHECK(seenLater == 1);
+}
+
+TEST_CASE("incremental layout matches a forced full pass across a sequence of mutations",
+          "[widget][layout][dirty]") {
+    struct Fixture {
+        uint32_t panelA = 0;
+        uint32_t panelB = 0;
+        uint32_t childA = 0;
+        uint32_t labelA = 0;
+        uint32_t follower = 0;
+        uint32_t scroll = 0;
+        uint32_t scrollChild = 0;
+        uint32_t slider = 0;
+        uint32_t thumb = 0;
+        uint32_t btn = 0;
+        uint32_t btnNormal = 0;
+        uint32_t btnHighlight = 0;
+        uint32_t tip = 0;
+        uint32_t tipFollower = 0;
+    };
+
+    auto build = [](WidgetTree& t) {
+        t.setSizer([](Widget& w) {
+            if (w.kind == WidgetKind::FontString) {
+                w.width = static_cast<float>(w.text.size()) * 7.0f;
+                w.height = 12.0f;
+            }
+        });
+        Fixture f;
+        f.panelA = t.create(WidgetKind::Frame, t.uiParentId(), "PanelA");
+        t.addPoint(f.panelA, Anchor{"BOTTOMLEFT", t.uiParentId(), "BOTTOMLEFT", 20.0f, 30.0f});
+        t.setWidth(f.panelA, 200.0f);
+        t.setHeight(f.panelA, 120.0f);
+
+        f.childA = t.create(WidgetKind::Frame, f.panelA, "ChildA");
+        t.addPoint(f.childA, Anchor{"TOPLEFT", f.panelA, "TOPLEFT", 10.0f, -10.0f});
+        t.setWidth(f.childA, 60.0f);
+        t.setHeight(f.childA, 24.0f);
+
+        f.labelA = t.create(WidgetKind::FontString, f.childA, "LabelA");
+        t.get(f.labelA)->text = "Short";
+        t.addPoint(f.labelA, Anchor{"LEFT", f.childA, "LEFT", 4.0f, 0.0f});
+
+        f.panelB = t.create(WidgetKind::Frame, t.uiParentId(), "PanelB");
+        t.addPoint(f.panelB, Anchor{"BOTTOMLEFT", t.uiParentId(), "BOTTOMLEFT", 300.0f, 40.0f});
+        t.setWidth(f.panelB, 140.0f);
+        t.setHeight(f.panelB, 80.0f);
+
+        f.follower = t.create(WidgetKind::Frame, t.uiParentId(), "Follower");
+        t.addPoint(f.follower, Anchor{"LEFT", f.childA, "RIGHT", 8.0f, 0.0f});
+        t.setWidth(f.follower, 40.0f);
+        t.setHeight(f.follower, 20.0f);
+
+        f.scroll = t.create(WidgetKind::Frame, f.panelB, "Scroll");
+        t.get(f.scroll)->isScrollFrame = true;
+        t.setAllPoints(f.scroll, f.panelB);
+        f.scrollChild = t.create(WidgetKind::Frame, f.scroll, "ScrollChild");
+        t.get(f.scroll)->scrollChild = f.scrollChild;
+        t.addPoint(f.scrollChild, Anchor{"TOPLEFT", f.scroll, "TOPLEFT", 0.0f, 0.0f});
+        t.setWidth(f.scrollChild, 140.0f);
+        t.setHeight(f.scrollChild, 240.0f);
+
+        f.slider = t.create(WidgetKind::Frame, f.panelB, "Slider");
+        t.get(f.slider)->isSlider = true;
+        t.get(f.slider)->barVertical = true;
+        t.get(f.slider)->barMin = 0.0f;
+        t.get(f.slider)->barMax = 100.0f;
+        t.get(f.slider)->barValue = 25.0f;
+        t.addPoint(f.slider, Anchor{"TOPRIGHT", f.panelB, "TOPRIGHT", -4.0f, -4.0f});
+        t.setWidth(f.slider, 16.0f);
+        t.setHeight(f.slider, 60.0f);
+        f.thumb = t.create(WidgetKind::Texture, f.slider, "Thumb");
+        t.get(f.thumb)->texturePath = "thumb.blp";
+        t.setWidth(f.thumb, 16.0f);
+        t.setHeight(f.thumb, 12.0f);
+        t.get(f.slider)->thumbRegion = f.thumb;
+
+        f.btn = t.create(WidgetKind::Frame, t.uiParentId(), "Btn");
+        t.addPoint(f.btn, Anchor{"BOTTOMRIGHT", t.uiParentId(), "BOTTOMRIGHT", -10.0f, 10.0f});
+        t.setWidth(f.btn, 80.0f);
+        t.setHeight(f.btn, 24.0f);
+        f.btnNormal = t.create(WidgetKind::Texture, f.btn, "BtnNorm");
+        t.get(f.btnNormal)->texturePath = "n.blp";
+        t.get(f.btnNormal)->buttonArt = ButtonArt::Normal;
+        t.setAllPoints(f.btnNormal, f.btn);
+        f.btnHighlight = t.create(WidgetKind::Texture, f.btn, "BtnHi");
+        t.get(f.btnHighlight)->texturePath = "h.blp";
+        t.get(f.btnHighlight)->buttonArt = ButtonArt::Highlight;
+        t.setAllPoints(f.btnHighlight, f.btn);
+
+        f.tip = t.create(WidgetKind::Frame, t.uiParentId(), "Tip");
+        t.get(f.tip)->isTooltip = true;
+        t.get(f.tip)->clampedToScreen = true;
+        t.addPoint(f.tip, Anchor{"TOPRIGHT", t.uiParentId(), "TOPRIGHT", 40.0f, 20.0f});
+        t.setWidth(f.tip, 100.0f);
+        t.setHeight(f.tip, 40.0f);
+        f.tipFollower = t.create(WidgetKind::Texture, f.tip, "TipTex");
+        t.get(f.tipFollower)->texturePath = "tip.blp";
+        t.setAllPoints(f.tipFollower, f.tip);
+        return f;
+    };
+
+    auto assertMatch = [](WidgetTree& inc, WidgetTree& ref) {
+        REQUIRE(inc.size() == ref.size());
+        CHECK(inc.visibleIds() == ref.visibleIds());
+        REQUIRE(inc.drawOrder().size() == ref.drawOrder().size());
+        for (size_t i = 0; i < inc.drawOrder().size(); ++i) {
+            CHECK(inc.drawOrder()[i]->id == ref.drawOrder()[i]->id);
+        }
+        for (uint32_t id = 1; id < static_cast<uint32_t>(inc.size()); ++id) {
+            CAPTURE(id);
+            Widget* a = inc.get(id);
+            Widget* b = ref.get(id);
+            REQUIRE(a != nullptr);
+            REQUIRE(b != nullptr);
+            CHECK(a->visible == b->visible);
+            CHECK(a->visibleChain == b->visibleChain);
+            if (b->visible) {
+                CHECK(a->placed == b->placed);
+                CHECK(a->clipTo == b->clipTo);
+                CHECK(a->effStrata == b->effStrata);
+                CHECK(a->effLevel == b->effLevel);
+                CHECK(a->effScale == Catch::Approx(b->effScale));
+                CHECK(a->effAlpha == Catch::Approx(b->effAlpha));
+                CHECK(a->left == Catch::Approx(b->left));
+                CHECK(a->bottom == Catch::Approx(b->bottom));
+                CHECK(a->rectW == Catch::Approx(b->rectW));
+                CHECK(a->rectH == Catch::Approx(b->rectH));
+            } else {
+                // Hidden widgets may be skipped during layout, so resolving
+                // on demand must still match the reference tree.
+                inc.resolveWidget(id);
+                ref.resolveWidget(id);
+                CHECK(a->left == Catch::Approx(b->left));
+                CHECK(a->bottom == Catch::Approx(b->bottom));
+                CHECK(a->rectW == Catch::Approx(b->rectW));
+                CHECK(a->rectH == Catch::Approx(b->rectH));
+                CHECK(a->effScale == Catch::Approx(b->effScale));
+                CHECK(a->effAlpha == Catch::Approx(b->effAlpha));
+            }
+        }
+    };
+
+    WidgetTree inc, ref;
+    const Fixture fi = build(inc);
+    const Fixture fr = build(ref);
+
+    float screenW = 1280.0f;
+    float screenH = 720.0f;
+    auto step = [&](const char* name, auto&& fn) {
+        CAPTURE(name);
+        fn(inc, fi);
+        fn(ref, fr);
+        inc.layout(screenW, screenH);
+        ref.markLayoutDirty();
+        ref.layout(screenW, screenH);
+        assertMatch(inc, ref);
+    };
+
+    step("initial", [](WidgetTree&, const Fixture&) {});
+    step("idle", [](WidgetTree&, const Fixture&) {});
+    step("hover button", [](WidgetTree& t, const Fixture& f) {
+        t.setInteraction(f.btn, 0);
+    });
+    step("press button", [](WidgetTree& t, const Fixture& f) {
+        t.setInteraction(f.btn, f.btn);
+    });
+    step("release button", [](WidgetTree& t, const Fixture&) {
+        t.setInteraction(0, 0);
+    });
+    step("grow self-sized text", [](WidgetTree& t, const Fixture& f) {
+        t.get(f.labelA)->text = "Much longer label text";
+        t.markLayoutDirty();
+    });
+    step("shrink self-sized text", [](WidgetTree& t, const Fixture& f) {
+        t.get(f.labelA)->text = "Hi";
+        t.markLayoutDirty();
+    });
+    step("hide parent of anchored child", [](WidgetTree& t, const Fixture& f) {
+        t.get(f.panelA)->shown = false;
+        t.markLayoutDirty();
+    });
+    step("resize hidden child and query", [](WidgetTree& t, const Fixture& f) {
+        t.setWidth(f.childA, 110.0f);
+        t.resolveWidget(f.childA);
+    });
+    step("show parent again", [](WidgetTree& t, const Fixture& f) {
+        t.get(f.panelA)->shown = true;
+        t.markLayoutDirty();
+    });
+    step("reparent into hidden panel", [](WidgetTree& t, const Fixture& f) {
+        t.get(f.panelB)->shown = false;
+        t.setParent(f.follower, f.panelB);
+        t.markLayoutDirty();
+    });
+    step("reparent back to UIParent", [](WidgetTree& t, const Fixture& f) {
+        t.setParent(f.follower, t.uiParentId());
+        t.get(f.panelB)->shown = true;
+        t.markLayoutDirty();
+    });
+    step("scroll and slider", [](WidgetTree& t, const Fixture& f) {
+        t.get(f.scroll)->scrollX = 12.0f;
+        t.get(f.scroll)->scrollY = 48.0f;
+        t.get(f.slider)->barValue = 80.0f;
+        t.markLayoutDirty();
+    });
+    step("scale and animation offset", [](WidgetTree& t, const Fixture& f) {
+        t.get(f.panelA)->scale = 1.25f;
+        t.get(f.childA)->animOffsetX = 15.0f;
+        t.get(f.childA)->animOffsetY = -8.0f;
+        t.markLayoutDirty();
+    });
+    step("anchor replace and nudge", [](WidgetTree& t, const Fixture& f) {
+        t.addPoint(f.panelA, Anchor{"TOPLEFT", t.uiParentId(), "TOPLEFT", 40.0f, -50.0f});
+        t.nudge(f.panelB, 20.0f, -15.0f);
+    });
+    step("raise and lower", [](WidgetTree& t, const Fixture& f) {
+        t.raise(f.panelA);
+        t.lower(f.panelB);
+    });
+    step("tooltip lines and clamp resize", [](WidgetTree& t, const Fixture& f) {
+        t.get(f.tip)->tooltipLines.push_back({"Item", "", {1,1,1,1}, {1,1,1,1}});
+        t.setWidth(f.tip, 220.0f);
+        t.setHeight(f.tip, 90.0f);
+    });
+    step("screen resize and safe insets", [&](WidgetTree& t, const Fixture&) {
+        screenW = 1920.0f;
+        screenH = 1080.0f;
+        t.setSafeInsets(10.0f, 8.0f, 12.0f, 6.0f);
+        t.setUserScale(0.85f);
+    });
 }

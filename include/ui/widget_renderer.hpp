@@ -180,6 +180,8 @@ private:
     std::unordered_map<std::string, std::pair<float, float>> textureSizes_;
     /// Which incarnation of ImGui's backend the cache above belongs to.
     uint32_t uiTextureGenerationSeen_ = 0;
+    /// Re-dirty layout when ImGui registers interface fonts after initial frames.
+    int lastFontCount_ = 0;
 };
 
 } // namespace ui

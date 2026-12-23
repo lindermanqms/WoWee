@@ -7238,6 +7238,7 @@ void registerSystemLuaAPI(lua_State* L) {
             if (id == 0) return 0;
             auto* w = tree->get(id);
             if (!w) return 0;
+            const bool wasSolid = w->solidColor;
             w->solidColor = false;
             // The handler is not required to reach this: without one the map
             // id is zero, which is a real map rather than a refusal, and a
@@ -7245,8 +7246,12 @@ void registerSystemLuaAPI(lua_State* L) {
             // anyway. Requiring it would only make the wiring untestable
             // outside a session.
             auto* gh = getGameHandler(L);
-            w->texturePath = "Interface\\TaxiFrame\\TaxiMap" +
-                             std::to_string(gh ? gh->getCurrentMapId() : 0u);
+            const std::string nextPath = "Interface\\TaxiFrame\\TaxiMap" +
+                                         std::to_string(gh ? gh->getCurrentMapId() : 0u);
+            if (wasSolid || w->texturePath != nextPath) {
+                w->texturePath = nextPath;
+                tree->markLayoutDirty();
+            }
             return 0;
         }},
                 {"CloseTaxiMap", [](lua_State* L) -> int {

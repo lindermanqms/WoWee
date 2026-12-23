@@ -4463,19 +4463,23 @@ void Application::render() {
                         map->setScreenRect(mm->left * sc,
                                            io.DisplaySize.y - (mm->bottom + mm->rectH) * sc,
                                            mm->rectW * sc, mm->rectH * sc);
-                        mm->mapPicture = 0;
+                        uint64_t nextMapPicture = 0;
                         if (mm->squareMask && !map->isRotateWithCamera()) {
                             const glm::vec3 centre = renderer->getCharacterInstanceId() != 0
                                 ? renderer->getCharacterPosition()
                                 : (renderer->getCamera() ? renderer->getCamera()->getPosition()
                                                          : glm::vec3(0.0f));
                             glm::vec2 corners[4];
-                            mm->mapPicture = reinterpret_cast<uint64_t>(map->widgetPicture(centre, corners));
+                            nextMapPicture = reinterpret_cast<uint64_t>(map->widgetPicture(centre, corners));
                             for (int c = 0; c < 4; ++c) {
                                 mm->mapCorners[c][0] = corners[c].x;
                                 mm->mapCorners[c][1] = corners[c].y;
                             }
                         }
+                        if ((mm->mapPicture != 0) != (nextMapPicture != 0)) {
+                            widgets.markDrawOrderDirty();
+                        }
+                        mm->mapPicture = nextMapPicture;
                         map->setDrawnByWidget(mm->mapPicture != 0);
 
                         // The zoom buttons move a number on the frame, and the
@@ -4551,6 +4555,19 @@ void Application::render() {
                     view.setTargetSize(clampDim(frame->rectW * scale),
                                        clampDim(frame->rectH * scale));
                 };
+                const auto setExternalTexture = [&widgets](ui::Widget& w, uint64_t next) {
+                    const bool had = (w.externalTexture != 0);
+                    const bool has = (next != 0);
+                    w.externalTexture = next;
+                    if (had != has) {
+                        if (w.kind == ui::WidgetKind::Texture && w.anchors.empty() &&
+                            w.texturePath.empty() && !w.solidColor) {
+                            widgets.markLayoutDirty();
+                        } else {
+                            widgets.markDrawOrderDirty();
+                        }
+                    }
+                };
 
             runRenderStage("addonWidgets/paperdoll", [&] {
                 // The paperdoll's figure, on the same terms as the portrait:
@@ -4570,9 +4587,9 @@ void Application::render() {
                     }
                     paperdollModel_.update(*gameHandler, assetManager.get(),
                                            renderer.get(), io.DeltaTime);
-                    doll->externalTexture = paperdollModel_.textureId();
+                    setExternalTexture(*doll, paperdollModel_.textureId());
                 } else if (doll) {
-                    doll->externalTexture = 0;
+                    setExternalTexture(*doll, 0);
                 }
 
                 // The dressing room. The player as they are, plus whatever
@@ -4658,7 +4675,7 @@ void Application::render() {
                         }
                     }
                     if (dressUp) {
-                        dressUp->externalTexture = shown ? room.model->textureId() : 0;
+                        setExternalTexture(*dressUp, shown ? room.model->textureId() : 0);
                     }
                 }
 
@@ -4698,7 +4715,7 @@ void Application::render() {
                         }
                     }
                     if (frame) {
-                        frame->externalTexture = shown ? cm.model->textureId() : 0;
+                        setExternalTexture(*frame, shown ? cm.model->textureId() : 0);
                     }
                 }
 
@@ -4729,7 +4746,7 @@ void Application::render() {
                         }
                     }
                     if (petModel) {
-                        petModel->externalTexture = shown ? petModel_.textureId() : 0;
+                        setExternalTexture(*petModel, shown ? petModel_.textureId() : 0);
                     }
                 }
 
@@ -4769,7 +4786,7 @@ void Application::render() {
                         }
                     }
                     if (inspectModel) {
-                        inspectModel->externalTexture = shown ? inspectModel_.textureId() : 0;
+                        setExternalTexture(*inspectModel, shown ? inspectModel_.textureId() : 0);
                     }
                 }
 
@@ -4793,7 +4810,7 @@ void Application::render() {
                     // the render target is torn down whenever the model is
                     // rebuilt - and drawing from that is a use-after-free
                     // rather than a stale picture.
-                    portrait->externalTexture = unitPortrait_.textureId();
+                    setExternalTexture(*portrait, unitPortrait_.textureId());
                 }
 
                 // Every texture SetPortraitTexture was told to fill with the
@@ -4805,7 +4822,7 @@ void Application::render() {
                 const uint64_t playerFace = unitPortrait_.textureId();
                 for (uint32_t id : widgets.playerPortraits()) {
                     if (ui::Widget* w = widgets.get(id)) {
-                        w->externalTexture = playerFace;
+                        setExternalTexture(*w, playerFace);
                     }
                 }
 
@@ -4965,10 +4982,10 @@ void Application::render() {
                     }
                     const uint64_t drawn = built ? face.portrait->textureId() : 0;
                     for (uint32_t id : claimed) {
-                        if (ui::Widget* w = widgets.get(id)) w->externalTexture = drawn;
+                        if (ui::Widget* w = widgets.get(id)) setExternalTexture(*w, drawn);
                     }
                     for (uint32_t id : alsoClaimed) {
-                        if (ui::Widget* w = widgets.get(id)) w->externalTexture = drawn;
+                        if (ui::Widget* w = widgets.get(id)) setExternalTexture(*w, drawn);
                     }
                 }
             });
