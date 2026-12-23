@@ -2030,12 +2030,19 @@ void Renderer::update(float deltaTime) {
         const auto* gh = core::Application::getInstance().getGameHandler();
         uint32_t mapId    = gh ? gh->getCurrentMapId() : 0;
         float gameTime    = gh ? gh->getGameTime() : -1.0f;
-        bool isRaining    = gh ? gh->isRaining() : false;
-        bool isUnderwater = cameraController ? cameraController->isSwimming() : false;
+        const bool wet = gh && (gh->isRaining() || gh->isSnowing());
+        const float storm = wet ? gh->getWeatherIntensity() : 0.0f;
+        // The eye's own depth: swimming along the surface is still under the sky.
+        bool isUnderwater = false;
+        if (camera && waterRenderer && cameraController && cameraController->isSwimming()) {
+            const glm::vec3 eye = camera->getPosition();
+            const auto surface = waterRenderer->getNearestWaterHeightAt(eye.x, eye.y, eye.z);
+            isUnderwater = surface && eye.z < *surface;
+        }
         const uint32_t resolvedZoneId = getCurrentZoneId();
 
         lightingManager->update(characterPosition, mapId, resolvedZoneId,
-                                gameTime, isRaining, isUnderwater);
+                                gameTime, storm, isUnderwater);
 
         // Sync weather visual renderer with game state
         if (weather && gh) {

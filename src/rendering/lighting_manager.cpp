@@ -83,8 +83,8 @@ bool LightingManager::loadLightDbc(pipeline::AssetManager* assetManager) {
     // 5: float FalloffStart (inner radius)
     // 6: float FalloffEnd (outer radius)
     // 7: uint32 LightParamsID (clear weather)
-    // 8: uint32 LightParamsID (overcast/rain)
-    // 9: uint32 LightParamsID (underwater)
+    // 8: uint32 LightParamsID (underwater, clear weather)
+    // 9: uint32 LightParamsID (storm)
     // ... more params for death, phases, etc.
 
     const auto* activeLayout = pipeline::getActiveDBCLayout();
@@ -112,11 +112,9 @@ bool LightingManager::loadLightDbc(pipeline::AssetManager* assetManager) {
 
         // LightParams IDs for different conditions
         volume.lightParamsId = dbc->getUInt32(i, lL ? (*lL)["LightParamsID"] : 7);
-        if (dbc->getFieldCount() > 8) {
-            volume.lightParamsIdRain = dbc->getUInt32(i, lL ? (*lL)["LightParamsIDRain"] : 8);
-        }
         if (dbc->getFieldCount() > 9) {
-            volume.lightParamsIdUnderwater = dbc->getUInt32(i, lL ? (*lL)["LightParamsIDUnderwater"] : 9);
+            volume.lightParamsIdUnderwater = dbc->getUInt32(i, lL ? (*lL)["LightParamsIDUnderwater"] : 8);
+            volume.lightParamsIdRain = dbc->getUInt32(i, lL ? (*lL)["LightParamsIDRain"] : 9);
         }
 
         // Add to map-specific list
@@ -277,7 +275,7 @@ bool LightingManager::loadLightBandDbcs(pipeline::AssetManager* assetManager) {
 
 void LightingManager::update(const glm::vec3& playerPos, uint32_t mapId, uint32_t zoneId,
                               float gameTime,
-                              bool isRaining, bool isUnderwater) {
+                              float storm, bool isUnderwater) {
     if (!initialized_) return;
 
     // Update time
@@ -348,16 +346,19 @@ void LightingManager::update(const glm::vec3& playerPos, uint32_t mapId, uint32_
             const size_t blendCount = std::min(activeVolumes_.size(), MAX_BLEND_VOLUMES);
             for (size_t i = 0; i < blendCount; ++i) {
                 const auto& wv = activeVolumes_[i];
-                const uint32_t paramsId = selectLightParamsId(wv.volume, isRaining, isUnderwater);
-                auto profileIt = lightParamsProfiles_.find(paramsId);
-                if (profileIt == lightParamsProfiles_.end() ||
-                    profileIt->second.lightSkyboxId == 0) continue;
-                auto skyIt = lightSkyboxPaths_.find(profileIt->second.lightSkyboxId);
-                if (skyIt == lightSkyboxPaths_.end() || skyIt->second.empty()) continue;
-                auto t = std::find_if(target.begin(), target.end(),
-                                      [&](const auto& e) { return e.first == skyIt->second; });
-                if (t == target.end()) target.emplace_back(skyIt->second, wv.weight);
-                else t->second += wv.weight;
+                for (const auto& [paramsId, share] : lightParamsShares(wv.volume, storm, isUnderwater)) {
+                    const float weight = wv.weight * share;
+                    if (weight <= 0.0f) continue;
+                    auto profileIt = lightParamsProfiles_.find(paramsId);
+                    if (profileIt == lightParamsProfiles_.end() ||
+                        profileIt->second.lightSkyboxId == 0) continue;
+                    auto skyIt = lightSkyboxPaths_.find(profileIt->second.lightSkyboxId);
+                    if (skyIt == lightSkyboxPaths_.end() || skyIt->second.empty()) continue;
+                    auto t = std::find_if(target.begin(), target.end(),
+                                          [&](const auto& e) { return e.first == skyIt->second; });
+                    if (t == target.end()) target.emplace_back(skyIt->second, weight);
+                    else t->second += weight;
+                }
             }
         }
         auto targetFor = [&](const std::string& path) {
@@ -402,29 +403,32 @@ void LightingManager::update(const glm::vec3& playerPos, uint32_t mapId, uint32_
         const size_t blendCount = std::min(activeVolumes_.size(), MAX_BLEND_VOLUMES);
         for (size_t i = 0; i < blendCount; ++i) {
             const auto& wv = activeVolumes_[i];
-            uint32_t lightParamsId = selectLightParamsId(wv.volume, isRaining, isUnderwater);
-            auto it = lightParamsProfiles_.find(lightParamsId);
+            for (const auto& [lightParamsId, share] : lightParamsShares(wv.volume, storm, isUnderwater)) {
+                const float weight = wv.weight * share;
+                if (weight <= 0.0f) continue;
+                auto it = lightParamsProfiles_.find(lightParamsId);
 
-            if (it != lightParamsProfiles_.end()) {
-                LightingParams params = sampleLightParams(&it->second, timeHalfMinutes);
+                if (it != lightParamsProfiles_.end()) {
+                    LightingParams params = sampleLightParams(&it->second, timeHalfMinutes);
 
-                // Blend this volume's contribution
-                newParams.ambientColor += params.ambientColor * wv.weight;
-                newParams.diffuseColor += params.diffuseColor * wv.weight;
-                newParams.fogColor += params.fogColor * wv.weight;
-                newParams.skyTopColor += params.skyTopColor * wv.weight;
-                newParams.skyMiddleColor += params.skyMiddleColor * wv.weight;
-                newParams.skyBand1Color += params.skyBand1Color * wv.weight;
-                newParams.skyBand2Color += params.skyBand2Color * wv.weight;
+                    // Blend this volume's contribution
+                    newParams.ambientColor += params.ambientColor * weight;
+                    newParams.diffuseColor += params.diffuseColor * weight;
+                    newParams.fogColor += params.fogColor * weight;
+                    newParams.skyTopColor += params.skyTopColor * weight;
+                    newParams.skyMiddleColor += params.skyMiddleColor * weight;
+                    newParams.skyBand1Color += params.skyBand1Color * weight;
+                    newParams.skyBand2Color += params.skyBand2Color * weight;
 
-                newParams.fogStart += params.fogStart * wv.weight;
-                newParams.fogEnd += params.fogEnd * wv.weight;
-                newParams.fogDensity += params.fogDensity * wv.weight;
-                newParams.cloudDensity += params.cloudDensity * wv.weight;
-                newParams.horizonGlow += params.horizonGlow * wv.weight;
+                    newParams.fogStart += params.fogStart * weight;
+                    newParams.fogEnd += params.fogEnd * weight;
+                    newParams.fogDensity += params.fogDensity * weight;
+                    newParams.cloudDensity += params.cloudDensity * weight;
+                    newParams.horizonGlow += params.horizonGlow * weight;
 
-                // Blend direction weighted (normalize at end)
-                blendedDir += params.directionalDir * wv.weight;
+                    // Blend direction weighted (normalize at end)
+                    blendedDir += params.directionalDir * weight;
+                }
             }
         }
 
@@ -674,17 +678,16 @@ std::vector<LightingManager::WeightedVolume> LightingManager::findLightVolumes(c
     return weighted;
 }
 
-uint32_t LightingManager::selectLightParamsId(const LightVolume* volume, bool isRaining, bool isUnderwater) const {
-    if (!volume) return 0;
-
-    // Select appropriate LightParams based on conditions
+std::array<std::pair<uint32_t, float>, 2> LightingManager::lightParamsShares(
+    const LightVolume* volume, float storm, bool isUnderwater) const {
+    if (!volume) return {};
     if (isUnderwater && volume->lightParamsIdUnderwater != 0) {
-        return volume->lightParamsIdUnderwater;
+        return {{{volume->lightParamsIdUnderwater, 1.0f}, {0u, 0.0f}}};
     }
-    if (isRaining && volume->lightParamsIdRain != 0) {
-        return volume->lightParamsIdRain;
-    }
-    return volume->lightParamsId;
+    // A drizzle dims the sky a little and a downpour takes it over.
+    if (volume->lightParamsIdRain == 0) storm = 0.0f;
+    storm = std::clamp(storm, 0.0f, 1.0f);
+    return {{{volume->lightParamsId, 1.0f - storm}, {volume->lightParamsIdRain, storm}}};
 }
 
 LightingParams LightingManager::sampleLightParams(const LightParamsProfile* profile, uint16_t timeHalfMinutes) const {

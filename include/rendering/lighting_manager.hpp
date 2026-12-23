@@ -1,6 +1,8 @@
 #pragma once
 
 #include <chrono>
+#include <array>
+#include <utility>
 #include <vector>
 #include <map>
 #include <memory>
@@ -183,7 +185,7 @@ public:
      * @param playerPos Player world position
      * @param mapId Current map ID
      * @param gameTime Optional game time in seconds (use -1 for real time)
-     * @param isRaining Whether it's raining
+     * @param storm How far the weather has taken over, 0 clear to 1 storm
      * @param isUnderwater Whether player is underwater
      *
      * Note: WoW uses server-sent game time, not local PC time.
@@ -191,7 +193,7 @@ public:
      */
     void update(const glm::vec3& playerPos, uint32_t mapId, uint32_t zoneId,
                 float gameTime = -1.0f,
-                bool isRaining = false, bool isUnderwater = false);
+                float storm = 0.0f, bool isUnderwater = false);
 
     /**
      * Get current lighting parameters
@@ -275,9 +277,10 @@ private:
     [[nodiscard]] std::vector<WeightedVolume> findLightVolumes(const glm::vec3& playerPos, uint32_t mapId) const;
 
     /**
-     * Get LightParams ID based on conditions
+     * The LightParams a volume is lit by now, and each one's share
      */
-    uint32_t selectLightParamsId(const LightVolume* volume, bool isRaining, bool isUnderwater) const;
+    [[nodiscard]] std::array<std::pair<uint32_t, float>, 2> lightParamsShares(
+        const LightVolume* volume, float storm, bool isUnderwater) const;
 
     /**
      * Sample lighting from LightParams profile
