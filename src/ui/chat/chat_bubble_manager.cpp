@@ -123,10 +123,11 @@ void ChatBubbleManager::render(game::GameHandler& gameHandler, const UIServices&
         // it, centred - which is what the window's pivot of (0.5, 1) did.
         const ImVec2 topLeft(screenX - size.x * 0.5f, screenY - size.y);
 
-        ImVec4 background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-        background.w = 0.7f * alpha;
-        dl->AddRectFilled(topLeft, ImVec2(topLeft.x + size.x, topLeft.y + size.y),
-                          ImGui::GetColorU32(background), 8.0f);
+        // Flat, dark and square with a one pixel edge, like the interface.
+        const ImVec2 bottomRight(topLeft.x + size.x, topLeft.y + size.y);
+        dl->AddRectFilled(topLeft, bottomRight,
+                          ImGui::GetColorU32(ImVec4(0.06f, 0.06f, 0.06f, 0.8f * alpha)));
+        dl->AddRect(topLeft, bottomRight, ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, alpha)));
 
         const ImVec4 textColor = bubble.isYell
             ? ImVec4(1.0f, 0.2f, 0.2f, alpha)

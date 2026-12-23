@@ -1658,6 +1658,9 @@ TEST_CASE("a point set against the parent stays on that parent", "[widget_tree]"
 
     tree.setParent(icon, border);
     tree.layout(kScreenW, kScreenH);
+    // Parents are placed first, so a parent hung from its own child settles on
+    // the pass after.
+    tree.layout(kScreenW, kScreenH);
     CHECK(tree.get(icon)->left == 101.0f);
     CHECK(tree.get(border)->left == 100.0f);
 }
