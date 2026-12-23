@@ -917,6 +917,10 @@ wowee_add_test(test_spatial_grid
     SOURCES test_spatial_grid.cpp
             ${TEST_COMMON_SOURCES})
 
+# 2D XY slot index for M2 near-set rebuilds, grass clearings, and shadows.
+wowee_add_test(test_m2_near_set_grid
+    SOURCES test_m2_near_set_grid.cpp)
+
 # ── test_cata_movement ─────────────────────────────────────────────────
 # The 109 Cataclysm movement layouts derived from a 4.3.4 core, and the reader
 # that executes them. Runs from the source dir for the derived JSON.

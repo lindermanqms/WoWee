@@ -33,6 +33,9 @@ void M2Renderer::noteInstanceMoved(M2Instance& inst) {
     if (!inst.inNearSet) nearSetDirty_.store(true, std::memory_order_relaxed);
     // The shadow list is read on this thread alone, so it can be filed there.
     const auto idx = static_cast<size_t>(&inst - instances.data());
+    if (idx < nearSetGrid_.size()) {
+        nearSetGrid_.setExtra(static_cast<uint32_t>(idx), true);
+    }
     if (idx < shadowNearCount_ &&
         std::ranges::find(shadowNearIndices_, static_cast<uint32_t>(idx)) == shadowNearIndices_.end()) {
         shadowNearIndices_.push_back(static_cast<uint32_t>(idx));
@@ -150,22 +153,66 @@ void M2Renderer::rebuildNearSet(const glm::vec3& camPos) {
     nearSetGroundDist_ = groundDetailMaxDistance_;
     nearSetDirty_.store(false, std::memory_order_relaxed);
 
-    clearKindIndices();
     const bool keepAll = instances.size() < kNearSetWorthwhile || skyMode_ || forceNoCull_;
     const float baseSq = nearSetBaseDist_ * nearSetBaseDist_;
-    for (size_t i = 0; i < instances.size(); ++i) {
-        auto& inst = instances[i];
-        const bool keep = keepAll ||
-            instanceWithinNearSet(inst, camPos, baseSq, nearSetViewDist_, nearSetGroundDist_);
-        if (keep && !inst.inNearSet) {
-            // Re-entering after being outside the cull dispatch: default to
-            // visible and skip HiZ until the next cull result lands (~2 frames).
-            inst.lastCullVisible = 1;
-            inst.hizPrevCulledFrames = 2;
+
+    if (keepAll || nearSetGrid_.size() != instances.size()) {
+        clearKindIndices();
+        for (size_t i = 0; i < instances.size(); ++i) {
+            auto& inst = instances[i];
+            const bool keep = keepAll ||
+                instanceWithinNearSet(inst, camPos, baseSq, nearSetViewDist_, nearSetGroundDist_);
+            if (keep && !inst.inNearSet) {
+                // Re-entering after being outside the cull dispatch: default to
+                // visible and skip HiZ until the next cull result lands (~2 frames).
+                inst.lastCullVisible = 1;
+                inst.hizPrevCulledFrames = 2;
+            }
+            inst.inNearSet = keep;
+            if (keep) fileKindIndices(inst, i);
         }
-        inst.inNearSet = keep;
-        if (keep) fileKindIndices(inst, i);
+        return;
     }
+
+    // Only walk XY cells that can contain an instance within the clamped view
+    // distance (plus near-set slack and the grid's radius slack). Oversized and
+    // moved instances are always yielded from extraSlots_.
+    nearSetPrev_.swap(nearIndices_);
+    clearKindIndices();
+    if (nearSetStamp_.size() < instances.size()) {
+        nearSetStamp_.resize(instances.size(), 0);
+    }
+    if (++nearSetStampValue_ == 0) {
+        std::fill(nearSetStamp_.begin(), nearSetStamp_.end(), 0);
+        nearSetStampValue_ = 1;
+    }
+    const uint32_t stamp = nearSetStampValue_;
+
+    const float boxHalf = nearSetViewDist_ + kNearSetSlack + M2NearSetGrid::kRadiusSlack;
+    nearSetGrid_.forEachInBox(
+        camPos.x - boxHalf, camPos.y - boxHalf,
+        camPos.x + boxHalf, camPos.y + boxHalf,
+        [&](uint32_t idx) {
+            if (idx >= instances.size() || nearSetStamp_[idx] == stamp) return;
+            auto& inst = instances[idx];
+            if (!instanceWithinNearSet(inst, camPos, baseSq, nearSetViewDist_, nearSetGroundDist_)) {
+                return;
+            }
+            nearSetStamp_[idx] = stamp;
+            if (!inst.inNearSet) {
+                inst.lastCullVisible = 1;
+                inst.hizPrevCulledFrames = 2;
+            }
+            inst.inNearSet = true;
+            fileKindIndices(inst, idx);
+        });
+
+    for (uint32_t oldIdx : nearSetPrev_) {
+        if (oldIdx < instances.size() && nearSetStamp_[oldIdx] != stamp) {
+            instances[oldIdx].inNearSet = false;
+        }
+    }
+    nearSetPrev_.clear();
 }
 
 void M2Renderer::refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float shadowRadius) {

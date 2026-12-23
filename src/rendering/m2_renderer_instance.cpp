@@ -60,6 +60,8 @@ void M2Renderer::setInstancePosition(uint32_t instanceId, const glm::vec3& posit
     // Incrementally update spatial grid
     refileBounds(spatialGrid, oldBoundsMin, oldBoundsMax,
                  inst.worldBoundsMin, inst.worldBoundsMax, instanceId);
+    nearSetGrid_.update(static_cast<uint32_t>(idxIt->second),
+                        inst.position.x, inst.position.y, isNearSetExtra(inst));
 }
 
 void M2Renderer::setInstanceFade(uint32_t instanceId, float alpha) {
@@ -249,6 +251,8 @@ void M2Renderer::setInstanceTransform(uint32_t instanceId, const glm::mat4& tran
     // Incrementally update spatial grid (remove old cells, add new cells)
     refileBounds(spatialGrid, oldBoundsMin, oldBoundsMax,
                  inst.worldBoundsMin, inst.worldBoundsMax, instanceId);
+    nearSetGrid_.update(static_cast<uint32_t>(idxIt->second),
+                        inst.position.x, inst.position.y, isNearSetExtra(inst));
     // No spatialIndexDirty_ = true - handled incrementally
 }
 
@@ -275,6 +279,7 @@ void M2Renderer::removeInstance(uint32_t instanceId) {
     destroyInstanceBones(inst, /*defer=*/true);
 
     forgetNearIndex(idx);
+    nearSetGrid_.eraseSwapRemove(static_cast<uint32_t>(idx));
 
     // Swap-remove: move last element to the hole and pop_back to avoid O(n) shift
     instanceIndexById.erase(instanceId);
@@ -398,6 +403,7 @@ void M2Renderer::clear() {
     pinnedModelIds_.clear();
     instances.clear();
     spatialGrid.clear();
+    nearSetGrid_.clear();
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
@@ -427,6 +433,7 @@ void M2Renderer::clearInstances() {
     for (auto& inst : instances) destroyInstanceBones(inst);
     instances.clear();
     spatialGrid.clear();
+    nearSetGrid_.clear();
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
@@ -487,6 +494,7 @@ void M2Renderer::fileKindIndices(const M2Instance& instance, size_t idx) {
 
 void M2Renderer::rebuildSpatialIndex() {
     spatialGrid.clear();
+    nearSetGrid_.clear();
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
@@ -512,6 +520,8 @@ void M2Renderer::rebuildSpatialIndex() {
         }
 
         insertBounds(spatialGrid, inst.worldBoundsMin, inst.worldBoundsMax, inst.id);
+        nearSetGrid_.insert(static_cast<uint32_t>(i),
+                            inst.position.x, inst.position.y, isNearSetExtra(inst));
     }
     spatialIndexDirty_ = false;
 }

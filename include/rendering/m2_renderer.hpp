@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rendering/collision_geometry.hpp"
+#include "rendering/m2_near_set_grid.hpp"
 #include "rendering/spatial_grid.hpp"
 #include "rendering/shadow_params.hpp"
 
@@ -1206,6 +1207,9 @@ private:
                                float baseSq, float viewDist, float groundDist) const;
     /// Note that an instance was moved by its owner, which keeps it in the set.
     void noteInstanceMoved(M2Instance& inst);
+    static bool isNearSetExtra(const M2Instance& inst) {
+        return inst.moved || inst.cachedPaddedRadius > M2NearSetGrid::kRadiusSlack;
+    }
     /// Ask memory for an instance the loop will reach shortly. The near ones
     /// are scattered among a city's 170,000, so every step was a cache miss.
     void prefetchInstance(const std::vector<uint32_t>& list, size_t at) const {
@@ -1231,6 +1235,10 @@ private:
     /// far off to be drawn still throws a shadow into view at a low sun.
     void refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float shadowRadius);
     std::vector<uint32_t> nearIndices_;
+    std::vector<uint32_t> nearSetPrev_;
+    std::vector<uint32_t> nearSetStamp_;
+    uint32_t nearSetStampValue_ = 0;
+    M2NearSetGrid nearSetGrid_;
     /// The view the instances were last updated for; particles outside it are
     /// simulated but not written out.
     Frustum viewFrustum_;
