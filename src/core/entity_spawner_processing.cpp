@@ -682,19 +682,40 @@ bool EntitySpawner::processPlayerSpawnQueue() {
     if (!assetManager_ || !assetManager_->isInitialized()) return false;
 
     // One a frame. Each is several milliseconds of skin and model, and people
-    // walk into view together.
-    const PendingPlayerSpawn s = pendingPlayerSpawns_.front();
+    // walk into view together. What does not need the main thread is started for
+    // the first few here and waited for without blocking.
+    auto* charRenderer = renderer_ ? renderer_->getCharacterRenderer() : nullptr;
+    const size_t ahead = std::min(pendingPlayerSpawns_.size(), MAX_ASYNC_PLAYER_BODIES);
+    for (size_t i = 0; i < ahead; ++i) {
+        PendingPlayerSpawn& p = pendingPlayerSpawns_[i];
+        if (p.body.valid()) continue;
+        const auto known = playerModelCache_.find(
+            (static_cast<uint32_t>(p.raceId) << 8) | static_cast<uint32_t>(p.genderId));
+        const bool withModel = known == playerModelCache_.end() || !charRenderer ||
+                               !charRenderer->getModelData(known->second);
+        p.body = std::async(std::launch::async, &EntitySpawner::preparePlayerBody,
+                            std::ref(*assetManager_), p.raceId, p.genderId,
+                            p.appearanceBytes, withModel);
+    }
+    if (pendingPlayerSpawns_.front().body.wait_for(std::chrono::seconds(0)) !=
+        std::future_status::ready) {
+        return false;
+    }
+
+    PendingPlayerSpawn s = std::move(pendingPlayerSpawns_.front());
     pendingPlayerSpawns_.pop_front();
     pendingPlayerSpawnGuids_.erase(s.guid);
 
     // Skip if already spawned (could have been spawned by a previous update this frame)
     if (playerInstances_.count(s.guid)) return false;
 
-    spawnOnlinePlayer(s.guid, s.raceId, s.genderId, s.appearanceBytes, s.facialFeatures, s.x, s.y, s.z, s.orientation);
+    spawnOnlinePlayer(s.guid, s.raceId, s.genderId, s.appearanceBytes, s.facialFeatures, s.x, s.y, s.z, s.orientation,
+                      s.body.get());
     // Apply any equipment updates that arrived before the player was spawned.
     auto pit = pendingOnlinePlayerEquipment_.find(s.guid);
     if (pit != pendingOnlinePlayerEquipment_.end()) {
-        deferredEquipmentQueue_.emplace_back(s.guid, pit->second);
+        // At the front: a set already queued for this player is newer.
+        deferredEquipmentQueue_.emplace_front(s.guid, pit->second);
         pendingOnlinePlayerEquipment_.erase(pit);
     }
     return true;

@@ -3,6 +3,7 @@
 #include "game/character.hpp"
 #include "game/game_services.hpp"
 #include "pipeline/blp_loader.hpp"
+#include "pipeline/char_sections.hpp"
 #include <memory>
 #include <string>
 #include <utility>
@@ -590,6 +591,14 @@ private:
     uint32_t nextPlayerModelId_ = 60000;
 
     // --- Player spawn queue ---
+    /// Everything about a player's body that can be read, parsed and decoded off
+    /// the main thread.
+    struct PreparedPlayerBody {
+        /// The race and sex's base model, only when it was not loaded already.
+        std::shared_ptr<pipeline::M2Model> model;
+        std::optional<pipeline::CharacterSectionTextures> sections;
+        std::unordered_map<std::string, pipeline::BLPImage> predecodedTextures;
+    };
     struct PendingPlayerSpawn {
         uint64_t guid;
         uint8_t raceId;
@@ -597,10 +606,16 @@ private:
         uint32_t appearanceBytes;
         uint8_t facialFeatures;
         float x, y, z, orientation;
+        std::future<PreparedPlayerBody> body = {};  // started as it nears the front
     };
+    static PreparedPlayerBody preparePlayerBody(pipeline::AssetManager& assets, uint8_t raceId,
+                                                uint8_t genderId, uint32_t appearanceBytes,
+                                                bool withModel);
+    static constexpr size_t MAX_ASYNC_PLAYER_BODIES = 4;
     std::deque<PendingPlayerSpawn> pendingPlayerSpawns_;
     std::unordered_set<uint64_t> pendingPlayerSpawnGuids_;
-    /// Spawns at most one queued player. True when it tried to.
+    /// Spawns the player at the front once their body is prepared, and starts
+    /// preparing the few behind them. True when it tried to spawn one.
     bool processPlayerSpawnQueue();
     bool playerSpawnedLastUpdate_ = false;
 
@@ -720,7 +735,8 @@ private:
                              float x, float y, float z, float orientation, float scale = 1.0f);
     void spawnOnlinePlayer(uint64_t guid, uint8_t raceId, uint8_t genderId,
                            uint32_t appearanceBytes, uint8_t facialFeatures,
-                           float x, float y, float z, float orientation);
+                           float x, float y, float z, float orientation,
+                           PreparedPlayerBody body);
     void setOnlinePlayerEquipment(uint64_t guid,
                                   const std::array<uint32_t, 19>& displayInfoIds,
                                   const std::array<uint8_t, 19>& inventoryTypes);
