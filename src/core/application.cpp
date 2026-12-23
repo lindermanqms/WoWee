@@ -4426,19 +4426,34 @@ void Application::render() {
                         map->setScreenRect(mm->left * sc,
                                            io.DisplaySize.y - (mm->bottom + mm->rectH) * sc,
                                            mm->rectW * sc, mm->rectH * sc);
+                        mm->mapPicture = 0;
+                        if (mm->squareMask && !map->isRotateWithCamera()) {
+                            const glm::vec3 centre = renderer->getCharacterInstanceId() != 0
+                                ? renderer->getCharacterPosition()
+                                : (renderer->getCamera() ? renderer->getCamera()->getPosition()
+                                                         : glm::vec3(0.0f));
+                            glm::vec2 corners[4];
+                            mm->mapPicture = reinterpret_cast<uint64_t>(map->widgetPicture(centre, corners));
+                            for (int c = 0; c < 4; ++c) {
+                                mm->mapCorners[c][0] = corners[c].x;
+                                mm->mapCorners[c][1] = corners[c].y;
+                            }
+                        }
+                        map->setDrawnByWidget(mm->mapPicture != 0);
 
                         // The zoom buttons move a number on the frame, and the
                         // map has to be told: Minimap:SetZoom is the interface
-                        // saying what it wants, not the map changing. Five
+                        // saying what it wants, not the map changing. Six
                         // levels as WoW has them, zero furthest out.
                         static int appliedZoom = -1;
                         if (mm->zoomLevel != appliedZoom) {
                             appliedZoom = mm->zoomLevel;
-                            static const float kRadius[5] = {
-                                800.0f, 620.0f, 460.0f, 320.0f, 200.0f
+                            // Yards from the centre to the edge. Addons place
+                            // their own pins by these, so they are the game's.
+                            static const float kRadius[6] = {
+                                233.33f, 200.0f, 166.67f, 133.33f, 100.0f, 66.67f
                             };
-                            const int lvl = (mm->zoomLevel < 0) ? 0
-                                          : (mm->zoomLevel > 4 ? 4 : mm->zoomLevel);
+                            const int lvl = std::clamp(mm->zoomLevel, 0, 5);
                             map->setViewRadius(kRadius[lvl]);
                         }
 

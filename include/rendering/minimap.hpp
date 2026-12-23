@@ -87,6 +87,13 @@ public:
         rectX_ = x; rectY_ = y; rectW_ = w; rectH_ = h; haveRect_ = true;
     }
     void clearScreenRect() { haveRect_ = false; }
+
+    /// The map as a picture the widget renderer places in its own order, for an
+    /// interface that made the minimap square: such a frame usually has a panel
+    /// behind it, and that panel is drawn over anything this pass put there.
+    /// Null until there is a map. Corners clockwise from the top left.
+    [[nodiscard]] VkDescriptorSet widgetPicture(const glm::vec3& centerWorldPos, glm::vec2 (&corners)[4]);
+    void setDrawnByWidget(bool drawn) { drawnByWidget_ = drawn; }
     /// Where the map is actually being drawn, when something placed it.
     ///
     /// The marker pass needs this: it used to assume the corner this client
@@ -128,6 +135,8 @@ private:
 
     // Composite render target (3x3 tiles = 768x768)
     std::unique_ptr<VkRenderTarget> compositeTarget;
+    VkDescriptorSet widgetPicture_ = VK_NULL_HANDLE;
+    bool drawnByWidget_ = false;
     static constexpr int TILE_PX = 256;
     static constexpr int COMPOSITE_PX = TILE_PX * 3;  // 768
 

@@ -12,6 +12,8 @@
 #include "core/logger.hpp"
 #include <imgui.h>
 #include <backends/imgui_impl_vulkan.h>
+#include <imgui.h>
+#include <backends/imgui_impl_vulkan.h>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <array>
@@ -266,6 +268,8 @@ void Minimap::shutdown() {
     tileInsertionOrder.clear();
 
     if (noDataTexture) { noDataTexture->destroy(device, alloc); noDataTexture.reset(); }
+    if (widgetPicture_ && ImGui::GetCurrentContext()) ImGui_ImplVulkan_RemoveTexture(widgetPicture_);
+    widgetPicture_ = VK_NULL_HANDLE;
     if (compositeTarget) { compositeTarget->destroy(device, alloc); compositeTarget.reset(); }
 
     vkCtx = nullptr;
@@ -496,6 +500,35 @@ void Minimap::compositePass(VkCommandBuffer cmd, const glm::vec3& centerWorldPos
     hasCachedFrame = true;
 }
 
+namespace {
+/// Where a world position falls in the 3x3 tile composite around it.
+glm::vec2 compositeUV(const glm::vec3& worldPos) {
+    constexpr float TILE_SIZE = core::coords::TILE_SIZE;
+    const auto [tileX, tileY] = core::coords::worldToTile(worldPos.x, worldPos.y);
+    const float fracNS = 32.0f - static_cast<float>(tileX) - worldPos.y / TILE_SIZE;
+    const float fracEW = 32.0f - static_cast<float>(tileY) - worldPos.x / TILE_SIZE;
+    return {(1.0f + fracEW) / 3.0f, (1.0f + fracNS) / 3.0f};
+}
+} // namespace
+
+VkDescriptorSet Minimap::widgetPicture(const glm::vec3& centerWorldPos, glm::vec2 (&corners)[4]) {
+    if (!enabled || !hasCachedFrame) return VK_NULL_HANDLE;
+    if (!widgetPicture_) {
+        widgetPicture_ = ImGui_ImplVulkan_AddTexture(compositeTarget->getSampler(),
+                                                     compositeTarget->getColorImageView(),
+                                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    // The display shader's mapping, north up: across the screen is the
+    // composite's V and down it is the composite's U.
+    const glm::vec2 centre = compositeUV(centerWorldPos);
+    const float reach = viewRadius / (core::coords::TILE_SIZE * 3.0f);
+    corners[0] = centre + glm::vec2(-reach, -reach);
+    corners[1] = centre + glm::vec2(-reach, reach);
+    corners[2] = centre + glm::vec2(reach, reach);
+    corners[3] = centre + glm::vec2(reach, -reach);
+    return widgetPicture_;
+}
+
 // --------------------------------------------------------
 // Display quad (call INSIDE main render pass)
 // --------------------------------------------------------
@@ -504,7 +537,7 @@ void Minimap::render(VkCommandBuffer cmd, const Camera& playerCamera,
                      const glm::vec3& centerWorldPos,
                      int screenWidth, int screenHeight,
                      float playerOrientation, bool hasPlayerOrientation) {
-    if (!enabled || !hasCachedFrame || !displayPipeline) return;
+    if (!enabled || !hasCachedFrame || !displayPipeline || drawnByWidget_) return;
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, displayPipeline);
 
@@ -532,17 +565,8 @@ void Minimap::render(VkCommandBuffer cmd, const Camera& playerCamera,
         y = margin / screenHeight;
     }
 
-    // Compute player's UV in the composite texture
-    constexpr float TILE_SIZE = core::coords::TILE_SIZE;
-    auto [tileX, tileY] = core::coords::worldToTile(centerWorldPos.x, centerWorldPos.y);
-
-    float fracNS = 32.0f - static_cast<float>(tileX) - centerWorldPos.y / TILE_SIZE;
-    float fracEW = 32.0f - static_cast<float>(tileY) - centerWorldPos.x / TILE_SIZE;
-
-    float playerU = (1.0f + fracEW) / 3.0f;
-    float playerV = (1.0f + fracNS) / 3.0f;
-
-    float zoomRadius = viewRadius / (TILE_SIZE * 3.0f);
+    const glm::vec2 playerUV = compositeUV(centerWorldPos);
+    float zoomRadius = viewRadius / (core::coords::TILE_SIZE * 3.0f);
 
     // Rotating with the camera is off everywhere: the saved setting is read and
     // dropped in loadSettings, since "Stabilize transports and correct minimap
@@ -588,7 +612,7 @@ void Minimap::render(VkCommandBuffer cmd, const Camera& playerCamera,
 
     MinimapDisplayPush push{};
     push.rect = glm::vec4(x, y, pixelW, pixelH);
-    push.playerUV = glm::vec2(playerU, playerV);
+    push.playerUV = playerUV;
     push.rotation = rotation;
     push.arrowRotation = arrowRotation;
     push.zoomRadius = zoomRadius;
