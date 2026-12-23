@@ -1149,9 +1149,10 @@ private:
     double lastDrawOrderMs_ = 0.0;
     uint64_t generationAtLastPass_ = 0;
     uint64_t cleanPasses_ = 0;
-    /// Nothing moved since the last pass, so what is hidden needs no placing.
-    bool cleanPass_ = false;
+    /// Nothing moved since the last pass, so draw order can be reused or rebuilt.
     bool drawOrderDirty_ = true;
+    /// True while resolving an out-of-order hidden anchor dependency from layout().
+    bool resolvingDep_ = false;
     uint64_t totalPasses_ = 0;
     uint32_t visibleThisPass_ = 0;
     /// What the last full pass found visible, in creation order. A loaded

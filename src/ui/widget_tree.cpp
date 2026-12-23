@@ -126,6 +126,7 @@ void WidgetTree::reset() {
     lastPixelW_ = 0.0f;
     lastPixelH_ = 0.0f;
     layingOut_ = false;
+    resolvingDep_ = false;
     drawOrderDirty_ = true;
     markLayoutDirty();
 
@@ -865,7 +866,6 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     const auto solveStart = std::chrono::steady_clock::now();
     visibleThisPass_ = 0;
     visibleIds_.clear();
-    cleanPass_ = layoutGeneration_ == generationAtLastPass_;
 
     Widget& rootW = widgets_[rootId_];
     rootW.left = 0.0f;
@@ -955,11 +955,14 @@ void WidgetTree::markSubtreeHidden(uint32_t id) {
 }
 
 void WidgetTree::layoutWidget(uint32_t id, float screenW, float screenH) {
-    // Its rect can still be asked for or anchored to, which is why a pass where
-    // anything moved does place it. When nothing did, it is already right.
-    if (cleanPass_) {
-        const Widget* hidden = get(id);
-        if (hidden && !hidden->shown && hidden->hiddenSubtreeMarked) return;
+    // Hidden subtrees whose flags are already cleared need no placement on
+    // clean or dirty passes: scripts get fresh rects via resolveWidget, and
+    // visible widgets anchored to a hidden frame resolve that dependency in
+    // placeWidget before reading its rect or placed flag.
+    if (const Widget* hidden = get(id);
+        hidden && !hidden->shown && !hidden->visibleChain && !hidden->visible &&
+        hidden->hiddenSubtreeMarked) {
+        return;
     }
     layoutWidgetSelf(id, screenW, screenH);
 
@@ -1043,6 +1046,31 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
         sizer_(*w);
     }
     w->resolvedGen = layoutGeneration_;
+    // A visible widget anchored to a hidden frame that was skipped above still
+    // needs that target's fresh rect and placed flag before solving.
+    if (layingOut_ && !resolvingDep_) {
+        std::array<uint32_t, 9> staleHidden{};
+        size_t staleCount = 0;
+        for (const Anchor& anchor : w->anchors) {
+            if (anchor.relativeTo == 0 || anchor.relativeTo == id) continue;
+            const Widget* rel = get(anchor.relativeTo);
+            if (rel && (!rel->shown || !rel->visibleChain) &&
+                rel->resolvedGen != layoutGeneration_ &&
+                staleCount < staleHidden.size()) {
+                staleHidden[staleCount++] = anchor.relativeTo;
+            }
+        }
+        if (staleCount > 0) {
+            resolvingDep_ = true;
+            struct DepDone { bool& f; ~DepDone() { f = false; } } depDone{resolvingDep_};
+            int depth = 0;
+            for (size_t i = 0; i < staleCount; ++i) {
+                resolveChain(staleHidden[i], screenW, screenH, depth);
+            }
+            w = get(id);
+            if (!w) return;
+        }
+    }
     const Widget* parent = get(w->parent);
 
     // A frame with no anchor points is not displayed. That is WoW's rule, and
@@ -1077,7 +1105,7 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
     // pass is 3.4ms over 28018 widgets every frame, and a hidden frame's rect
     // is already re-derived on demand by resolveWidget when something asks
     // for it - so if most of these are hidden, not walking them is the fix.
-    if (w->visibleChain) ++visibleThisPass_;
+    if (w->visibleChain && !resolvingDep_) ++visibleThisPass_;
     // Drawing needs a position besides. An anchored child of an unanchored frame
     // has nowhere to be either - unless its anchors name something else, as
     // every unit frame of ElvUI's does under an unanchored ElvUF_Parent. Only
@@ -1099,7 +1127,7 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
     w->visible = w->visibleChain && w->placed;
     // Only from the full pass: a rect worked out for a script that asked
     // stamps the widget and must not list it twice.
-    if (w->visible && layingOut_) visibleIds_.push_back(id);
+    if (w->visible && layingOut_ && !resolvingDep_) visibleIds_.push_back(id);
     // Clipping is inherited: anything under a scroll frame is bounded by it,
     // however deep, because a scroll child holds frames of its own.
     //
