@@ -414,19 +414,25 @@ std::pair<std::string, std::string> KeybindingManager::resolve(const std::string
     const auto base = baseKey(key);
     return matched.second.empty() && fallback && base != key ? exact(base) : matched;
 }
-void KeybindingManager::setOverride(const void* owner, bool priority, const std::string& requestedKey,
+bool KeybindingManager::setOverride(const void* owner, bool priority, const std::string& requestedKey,
                                     const std::string& command) {
     std::string key = requestedKey;
-    if (!normalizeKey(key)) return;
+    if (!normalizeKey(key)) return false;
     auto& laid = overrides_[key];
-    std::erase_if(laid, [&](const Override& o) { return o.owner == owner; });
+    for (const auto& o : laid) {
+        if (o.owner == owner && o.priority == priority && o.command == command) return false;
+    }
+    const size_t removed = std::erase_if(laid, [&](const Override& o) { return o.owner == owner; });
     if (!command.empty()) laid.push_back({owner, priority, command});
     if (laid.empty()) overrides_.erase(key);
+    return !command.empty() || removed > 0;
 }
-void KeybindingManager::clearOverrides(const void* owner) {
+bool KeybindingManager::clearOverrides(const void* owner) {
+    size_t removed = 0;
     for (auto& [key, laid] : overrides_)
-        std::erase_if(laid, [&](const Override& o) { return o.owner == owner; });
+        removed += std::erase_if(laid, [&](const Override& o) { return o.owner == owner; });
     std::erase_if(overrides_, [](const auto& entry) { return entry.second.empty(); });
+    return removed > 0;
 }
 std::string KeybindingManager::overrideForKey(const std::string& requestedKey) const {
     std::string key = requestedKey;
