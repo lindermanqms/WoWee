@@ -715,6 +715,7 @@ TEST_CASE_METHOD(Integration, "Region methods live on the shared metatable so ho
         local fs = f:CreateFontString()
         assert(rawget(tex, 'SetTexture') == nil)
         assert(rawget(fs, 'SetText') == nil)
+        fs:SetSpacing(3) assert(fs:GetSpacing() == 3)
 
         local texMT = getmetatable(tex).__index
         local fsMT = getmetatable(fs).__index

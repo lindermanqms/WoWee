@@ -4437,6 +4437,8 @@ void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
             set("SetWordWrap", lua_FontString_SetWordWrap);
             set("CanWordWrap", lua_FontString_CanWordWrap);
             set("SetNonSpaceWrap", lua_FontString_SetNonSpaceWrap);
+            set("SetSpacing", lua_FontString_SetSpacing);
+            set("GetSpacing", lua_FontString_GetSpacing);
         }
         lua_pop(L, 1);  // pop __index table
         lua_pushvalue(L, -1);
