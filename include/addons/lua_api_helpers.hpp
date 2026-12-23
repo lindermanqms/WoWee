@@ -407,6 +407,10 @@ inline uint64_t resolveUnitGuid(game::GameHandler* gh, const std::string& uid) {
         const auto& pd = gh->getPartyData();
         if (idx <= static_cast<int>(pd.members.size()))
             return pd.members[idx - 1].guid;
+        // The roster comes without the player, who is its last entry here:
+        // GetNumRaidMembers counts one more than the list holds.
+        if (game::groupIsRaid(pd.groupType) && idx == static_cast<int>(pd.members.size()) + 1)
+            return gh->getPlayerGuid();
         return 0;
     }
     return 0;

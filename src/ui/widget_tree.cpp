@@ -532,6 +532,9 @@ void WidgetTree::shiftExplicitLevels(uint32_t id, int delta) {
     for (uint32_t child : kids) {
         if (Widget* c = get(child)) {
             if (c->levelExplicit) c->level += delta;
+            // Resolved here as well: another shift may come before the next
+            // layout, and is measured from this.
+            c->effLevel += delta;
         }
         shiftExplicitLevels(child, delta);
     }
@@ -920,6 +923,12 @@ void WidgetTree::layoutWidgetSelf(uint32_t id, float screenW, float screenH) {
     for (const Anchor& anchor : w->anchors) {
         const Widget* target = anchor.relativeTo != 0 ? get(anchor.relativeTo) : parent;
         if (target && !target->placed) w->placed = false;
+        // A texture with no anchors is stretched over its parent here, which
+        // suits art declared that way; the real client gives it no rect at all.
+        // An empty one is only a stand-in, and what is hung off it - the
+        // backdrop of a portrait switched off - must not appear.
+        if (target && target->kind == WidgetKind::Texture && target->anchors.empty() &&
+            target->texturePath.empty() && !target->solidColor && target->externalTexture == 0) w->placed = false;
     }
     w->visible = w->visibleChain && w->placed;
     // Clipping is inherited: anything under a scroll frame is bounded by it,
@@ -962,6 +971,7 @@ void WidgetTree::layoutWidgetSelf(uint32_t id, float screenW, float screenH) {
     }
     // Multiplied down the chain, so scaling a window scales everything in it.
     w->effScale  = (parent ? parent->effScale : 1.0f) * w->scale;
+    w->effAlpha  = (parent ? parent->effAlpha : 1.0f) * w->alpha;
     const float es = w->effScale;
 
     // Solve each axis from the anchors. An anchor says "this fraction of my rect
@@ -1285,7 +1295,7 @@ void WidgetTree::collectDrawOrder() {
     for (const Widget& w : widgets_) {
         if (w.id == 0) continue;
         if (!w.visible) continue;
-        if (w.alpha <= 0.001f) continue;
+        if (w.effAlpha <= 0.001f) continue;
         // Frames are containers, except when they carry a backdrop or are a
         // status bar - then the frame itself has something to paint, and it
         // paints underneath its own regions because they sit a level above it.

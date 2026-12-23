@@ -817,7 +817,7 @@ struct Emitter {
             // Whether this frame arrived with a parent, read before any
             // inherited template runs - a base template setting one must not
             // make a derived template's own parent look redundant.
-            line("local __noParent = not self:GetParent()");
+            line("local __noParent = self.__defaultParent or not self:GetParent()");
             // A template can itself inherit one, and this branch used to return
             // before that was ever emitted - so InterfaceOptionsListButtonTemplate
             // silently dropped the OptionsListButtonTemplate it is built on,
@@ -884,6 +884,10 @@ struct Emitter {
         // existed - which is what took down most of FrameXML.
         line(var + " = CreateFrame(" + frameTypeArg(node) + ", " +
              nameArg(rawName, parentName, parentArg) + ", " + parentArg + ")");
+        // UIParent stands in for a parent nobody named, so a template that
+        // does name one still settles it.
+        const bool defaultParent = parentVar.empty() && !node.attr("parent") && !detached;
+        if (defaultParent) line(var + ".__defaultParent = true");
 
         // Identity before anything is built on top of it. FrameXML makes names
         // out of the id - a party member's pet frame opens its OnLoad with
@@ -911,6 +915,7 @@ struct Emitter {
                  " end");
         }
         emitInherits(node, var);
+        if (defaultParent) line(var + ".__defaultParent = nil");
         emitFrameBody(node, var, name.empty() ? parentName : name, parentArg,
                       parentName, /*fireOnLoad=*/true,
                       rawName.empty() ? nameVar : std::string());

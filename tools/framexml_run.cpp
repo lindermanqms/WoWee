@@ -803,6 +803,32 @@ int main(int argc, char** argv) {
             ImGui::NewFrame();
             continue;
         }
+        // --at:X,Y lists what is drawn at a point of the screen, bottom first.
+        // Pixels from the top left, so read straight off the picture.
+        if (std::strncmp(argv[i], "--at:", 5) == 0) {
+            relayout();
+            auto* engine = mgr.getLuaEngine();
+            float x = 0.0f, y = 0.0f;
+            if (!engine || std::sscanf(argv[i] + 5, "%f,%f", &x, &y) != 2) { ++raised; continue; }
+            const auto& tree = engine->widgets();
+            const float unit = 768.0f / static_cast<float>(kScreenH);
+            x *= unit;
+            y = 768.0f - y * unit;
+            for (const auto* w : tree.drawOrder()) {
+                if (x < w->left || x >= w->left + w->rectW || y < w->bottom || y >= w->bottom + w->rectH) continue;
+                std::string owner = w->name;
+                for (const auto* p = w; owner.empty() && p->parent; ) {
+                    p = tree.get(p->parent);
+                    if (!p) break;
+                    if (!p->name.empty()) owner = "in " + p->name;
+                }
+                std::printf("   id=%u %s kind=%d strata=%d level=%d layer=%d alpha=%.2f %.1fx%.1f bar='%s' art='%s' text='%s'\n",
+                            w->id, owner.c_str(), static_cast<int>(w->kind), static_cast<int>(w->effStrata),
+                            w->effLevel, static_cast<int>(w->layer), w->effAlpha, w->rectW, w->rectH,
+                            w->barTexture.c_str(), w->texturePath.c_str(), w->text.c_str());
+            }
+            continue;
+        }
         // --drawn:NAME says whether a widget reaches the draw order, and if
         // not, which test dropped it.
         //
@@ -818,6 +844,17 @@ int main(int argc, char** argv) {
             const auto& tree = engine->widgets();
             const std::string want = argv[i] + 8;
             const wowee::ui::Widget* w = tree.findByName(want);
+            // =TEXT finds a font string by what it says; most have no name.
+            if (!w && want.size() > 1 && want[0] == '=') {
+                for (uint32_t id = 1; id < tree.size() && !(w && w->visible); ++id) {
+                    const auto* c = tree.get(id);
+                    if (c && c->id && (!w || c->visible) &&
+                        c->text.find(want.substr(1)) != std::string::npos) w = c;
+                }
+                if (w) std::printf("   id=%u strata=%d level=%d layer=%d font=%s size=%.1f clip=%u\n", w->id,
+                                   static_cast<int>(w->effStrata), w->effLevel, static_cast<int>(w->layer),
+                                   w->fontFace.c_str(), w->fontHeight, w->clipTo);
+            }
             if (!w) { std::printf("   no widget named '%s'\n", want.c_str()); continue; }
             bool inOrder = false;
             for (const auto* d : tree.drawOrder()) {
@@ -825,7 +862,7 @@ int main(int argc, char** argv) {
             }
             const char* why = "it is in the draw order";
             if (!w->visible)               why = "not visible (shown, or an ancestor, or unanchored)";
-            else if (w->alpha <= 0.001f)   why = "alpha is zero";
+            else if (w->effAlpha <= 0.001f)   why = "alpha is zero";
             // The same rule the tree applies in drawOrder(). It is written
             // twice, so an edit box drawing its own text has to be excused in
             // both - this copy said "a container" about a chat box that had
@@ -850,7 +887,7 @@ int main(int argc, char** argv) {
                         inOrder ? "DRAWN" : "not drawn", why);
             std::printf("      visible=%d alpha=%.2f rect=(%.0f,%.0f %.0fx%.0f) "
                         "messages=%zu backdrop=%d\n",
-                        w->visible ? 1 : 0, w->alpha, w->left, w->bottom,
+                        w->visible ? 1 : 0, w->effAlpha, w->left, w->bottom,
                         w->rectW, w->rectH, w->messages.size(),
                         w->hasBackdrop ? 1 : 0);
             continue;
@@ -1211,6 +1248,9 @@ int main(int argc, char** argv) {
             for (int t = 0; t < ticks; ++t) {
                 wowee::core::advanceTestClock(1.0 / 60.0);
                 mgr.update(1.0f / 60.0f);
+                // As the game does: something anchored to a later sibling only
+                // settles over the frames that follow.
+                relayout();
             }
             std::printf("   ticked %d frame(s)\n", ticks);
             if (errors.size() != before) {

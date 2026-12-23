@@ -188,6 +188,9 @@ struct Widget {
 
     float scale = 1.0f;
     float effScale = 1.0f;
+    /// `alpha` times every ancestor's, which is what is drawn: fading a frame
+    /// fades everything in it.
+    float effAlpha = 1.0f;
     bool dragLeft = false;
     bool dragRight = false;
     /// Whether a drag put this frame where it is. The single anchor a move

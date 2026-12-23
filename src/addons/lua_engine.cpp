@@ -3714,6 +3714,14 @@ int lua_Region_SetDrawLayer(lua_State* L) {
     }
     return 0;
 }
+int lua_Region_GetDrawLayer(lua_State* L) {
+    static const char* const kNames[] = {"BACKGROUND", "BORDER", "ARTWORK", "OVERLAY", "HIGHLIGHT"};
+    const auto* w = widgetOf(L, 1);
+    if (!w) return 0;
+    lua_pushstring(L, kNames[static_cast<int>(w->layer)]);
+    lua_pushnumber(L, w->subLevel);
+    return 2;
+}
 /// Whether links drawn in this frame answer a click, which is separate from
 /// whether the frame has a handler for them. FCF_SetUninteractable turns it off
 /// for a chat window made click-through and back on when it is not.
@@ -3767,6 +3775,9 @@ int lua_Frame_SetFrameStrata(lua_State* L) {
 /// deciding from a constant.
 int lua_Frame_GetFrameStrata(lua_State* L) {
     const auto* w = widgetOf(L, 1);
+    // A frame that was given none answers with the one it inherits.
+    auto* tree = wowee::addons::getWidgetTree(L);
+    while (w && !w->strataExplicit && w->parent && tree) w = tree->get(w->parent);
     lua_pushstring(L, w ? wowee::ui::strataName(w->strata) : "MEDIUM");
     return 1;
 }
@@ -3782,6 +3793,7 @@ int lua_Frame_SetFrameLevel(lua_State* L) {
     // raising it by clicking it must leave the same arrangement behind.
     if (tree && id) tree->shiftExplicitLevels(id, wanted - w->effLevel);
     w->level = wanted;
+    w->effLevel = wanted;
     w->levelExplicit = true;
     const auto* parent = tree ? tree->get(w->parent) : nullptr;
     w->levelBelowParent = parent && wanted < parent->effLevel;
@@ -4258,6 +4270,7 @@ void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
     set("GetVertexColor", lua_Region_GetVertexColor);
     set("GetFontObject", lua_FontString_GetFontObject);
     set("SetDrawLayer", lua_Region_SetDrawLayer);
+    set("GetDrawLayer", lua_Region_GetDrawLayer);
     if (isTexture) {
         set("SetTexture", lua_Texture_SetTexture);
         set("GetTexture", lua_Texture_GetTexture);
@@ -10944,7 +10957,17 @@ void LuaEngine::updateVisibility() {
         if (!w || w->id == 0) continue;
         const uint8_t toggles = w->shownToggles;
         w->shownToggles = 0;
-        if (w->visible == w->reportedVisible) {
+        // The chain rather than `visible`, which also wants somewhere to be
+        // drawn: addons hang state drivers on a frame with no anchors and act
+        // on its OnShow and OnHide.
+        if (w->visibleChain == w->reportedVisible) {
+            // Created shown and hidden before anything was announced: it was
+            // on, and the real client runs the OnHide from Hide() itself.
+            const auto* parent = widgets_.get(w->parent);
+            if (toggles % 2 == 1 && !w->shown && parent && parent->visibleChain) {
+                callFrameScript(id, "OnHide");
+                continue;
+            }
             // Nothing changed overall - but if Lua hid this and showed it again
             // before anything looked, something *did* happen and both handlers
             // are owed. `panel:Hide(); panel:Show()` is the interface asking a
@@ -10957,14 +10980,7 @@ void LuaEngine::updateVisibility() {
             // its XML gave it: outside the scroll frame that clips it, drawn
             // and clipped away. A blank parchment with working buttons.
             //
-            // Only for a frame that is running at the end of it - the chain,
-            // and not `visible` as the rest of this pass reads. `visible`
-            // additionally wants somewhere to be drawn, and a driver frame has
-            // nowhere: no anchors, nothing on screen, an OnUpdate and a pair of
-            // handlers to arm it. The OnUpdate pump runs those off the chain
-            // already, so reading their OnShow off `visible` left the two
-            // passes disagreeing about whether the same frame was running, and
-            // the handler that sets up what the OnUpdate reads never fired.
+            // Only for a frame that is running at the end of it.
             //
             // The risk this guard was written for is unaffected: a frame Lua
             // never touched cannot reach two toggles, so nothing wakes here
@@ -10977,15 +10993,15 @@ void LuaEngine::updateVisibility() {
             // leave the second OnShow building on top of the first one's state.
             continue;
         }
-        w->reportedVisible = w->visible;
+        w->reportedVisible = w->visibleChain;
         // Show() runs OnShow itself when the frame became shown under shown
         // ancestors, so the change is recorded here without being announced
         // twice. The flag is cleared either way: a frame that was shown and
         // then anchored later arrives here once, and only once.
         const bool already = w->onShowFired;
         w->onShowFired = false;
-        if (!(already && w->visible)) {
-            callFrameScript(id, w->visible ? "OnShow" : "OnHide");
+        if (!(already && w->visibleChain)) {
+            callFrameScript(id, w->visibleChain ? "OnShow" : "OnHide");
         }
         // A box that asked for the keyboard takes it as it appears, and gives
         // it up when it goes. Only the two that ask: the rest say autoFocus

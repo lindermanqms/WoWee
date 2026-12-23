@@ -171,7 +171,8 @@ static int lua_UnitLevel(lua_State* L) {
 }
 
 static int lua_UnitExists(lua_State* L) {
-    const char* uid = luaL_optstring(L, 1, "player");
+    // Asked about no unit, there is none.
+    const char* uid = luaL_optstring(L, 1, "none");
     auto* unit = resolveUnit(L, uid);
     // A game object is not a unit, and saying otherwise here does not stop at
     // the name. This client targets objects because its right-click path reads
@@ -2074,26 +2075,39 @@ static int lua_GetRaidRosterInfo(lua_State* L) {
     int index = static_cast<int>(luaL_checknumber(L, 1));
     if (!gh || index < 1) { return luaReturnNil(L); }
     const auto& pd = gh->getPartyData();
-    if (index > static_cast<int>(pd.members.size())) { return luaReturnNil(L); }
-    const auto& m = pd.members[index - 1];
+    const int others = static_cast<int>(pd.members.size());
+    if (index > others + 1 || (index > others && !game::groupIsRaid(pd.groupType))) { return luaReturnNil(L); }
+    game::GroupMember self;
+    if (index > others) {
+        // The player, whom the server leaves out of the roster it sends.
+        self.guid = gh->getPlayerGuid();
+        self.subGroup = pd.subGroup;
+        self.level = static_cast<uint16_t>(gh->getPlayerLevel());
+        self.isOnline = 1;
+        self.curHealth = gh->isPlayerDead() ? 0 : 1;
+        if (const auto* ch = gh->getActiveCharacter()) self.name = ch->name;
+    }
+    const auto& m = index > others ? self : pd.members[index - 1];
     lua_pushstring(L, m.name.c_str());       // name
     lua_pushnumber(L, m.guid == pd.leaderGuid ? 2 : (m.flags & 0x01 ? 1 : 0)); // rank (0=member, 1=assist, 2=leader)
     lua_pushnumber(L, m.subGroup + 1);       // subgroup (1-indexed)
     lua_pushnumber(L, m.level);              // level
     // Class: resolve from entity if available
     std::string className = "Unknown";
+    uint8_t classToken = index > others ? gh->getPlayerClass() : 0;
+    if (classToken > 0 && classToken < 12) className = kLuaClasses[classToken];
     auto entity = gh->getEntityManager().getEntity(m.guid);
     if (entity) {
         uint32_t bytes0 = entity->getField(game::fieldIndex(game::UF::UNIT_FIELD_BYTES_0));
         uint8_t classId = static_cast<uint8_t>((bytes0 >> 8) & 0xFF);
-        if (classId > 0 && classId < 12) className = kLuaClasses[classId];
+        if (classId > 0 && classId < 12) { className = kLuaClasses[classId]; classToken = classId; }
     }
     lua_pushstring(L, className.c_str());    // class (localized)
-    lua_pushstring(L, className.c_str());    // fileName
+    luaPushClassToken(L, classToken);        // fileName
     lua_pushstring(L, "");                   // zone
     lua_pushboolean(L, m.isOnline);          // online
     lua_pushboolean(L, m.curHealth == 0);    // isDead
-    lua_pushstring(L, "NONE");               // role
+    lua_pushnil(L);                          // role: main tank or main assist, else none
     lua_pushboolean(L, pd.looterGuid == m.guid ? 1 : 0); // isML
     return 11;
 }

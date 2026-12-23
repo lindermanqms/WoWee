@@ -3101,3 +3101,43 @@ TEST_CASE("a hidden frame still answers for its own rect") {
     CHECK(tree.get(inner)->rectW == Catch::Approx(200.0f));
     CHECK(tree.get(inner)->rectH == Catch::Approx(60.0f));
 }
+
+TEST_CASE("fading a frame fades what is in it") {
+    WidgetTree tree;
+    const uint32_t outer = tree.create(WidgetKind::Frame, tree.uiParentId(), "FadeOuter");
+    const uint32_t inner = tree.create(WidgetKind::Frame, outer, "FadeInner");
+    tree.setAllPoints(outer, tree.uiParentId());
+    tree.setAllPoints(inner, outer);
+    tree.get(outer)->alpha = 0.5f;
+    tree.get(inner)->alpha = 0.5f;
+    tree.layout(1280.0f, 720.0f);
+    CHECK(tree.get(inner)->effAlpha == Catch::Approx(0.25f));
+}
+
+TEST_CASE("a backdrop put below its parent stays there") {
+    WidgetTree tree;
+    const uint32_t button = tree.create(WidgetKind::Frame, tree.uiParentId(), "BackdropOwner");
+    const uint32_t backdrop = tree.create(WidgetKind::Frame, button, "BackdropBelow");
+    tree.get(button)->level = 5;
+    tree.get(button)->levelExplicit = true;
+    tree.get(backdrop)->level = 4;
+    tree.get(backdrop)->levelExplicit = true;
+    tree.get(backdrop)->levelBelowParent = true;
+    tree.layout(1280.0f, 720.0f);
+    CHECK(tree.get(backdrop)->effLevel == 4);
+}
+
+TEST_CASE("what hangs off an empty unanchored texture is not drawn") {
+    WidgetTree tree;
+    const uint32_t owner = tree.create(WidgetKind::Frame, tree.uiParentId(), "PortraitOwner");
+    const uint32_t portrait = tree.create(WidgetKind::Texture, owner, "PortraitEmpty");
+    const uint32_t backdrop = tree.create(WidgetKind::Frame, owner, "PortraitBackdrop");
+    tree.setAllPoints(owner, tree.uiParentId());
+    tree.setAllPoints(backdrop, portrait);
+    tree.layout(1280.0f, 720.0f);
+    CHECK_FALSE(tree.get(backdrop)->visible);
+    tree.get(portrait)->texturePath = "Interface\\Icons\\Temp";
+    tree.markLayoutDirty();
+    tree.layout(1280.0f, 720.0f);
+    CHECK(tree.get(backdrop)->visible);
+}
