@@ -682,32 +682,26 @@ void EntitySpawner::processCreatureSpawnQueue(bool unlimited) {
     }
 }
 
-void EntitySpawner::processPlayerSpawnQueue() {
-    if (pendingPlayerSpawns_.empty()) return;
-    if (!assetManager_ || !assetManager_->isInitialized()) return;
+bool EntitySpawner::processPlayerSpawnQueue() {
+    if (pendingPlayerSpawns_.empty()) return false;
+    if (!assetManager_ || !assetManager_->isInitialized()) return false;
 
     // One a frame. Each is several milliseconds of skin and model, and people
     // walk into view together.
-    int processed = 0;
-    while (!pendingPlayerSpawns_.empty() && processed < 1) {
-        PendingPlayerSpawn s = pendingPlayerSpawns_.front();
-        pendingPlayerSpawns_.erase(pendingPlayerSpawns_.begin());
-        pendingPlayerSpawnGuids_.erase(s.guid);
+    const PendingPlayerSpawn s = pendingPlayerSpawns_.front();
+    pendingPlayerSpawns_.pop_front();
+    pendingPlayerSpawnGuids_.erase(s.guid);
 
-        // Skip if already spawned (could have been spawned by a previous update this frame)
-        if (playerInstances_.count(s.guid)) {
-            processed++;
-            continue;
-        }
+    // Skip if already spawned (could have been spawned by a previous update this frame)
+    if (playerInstances_.count(s.guid)) return false;
 
-        spawnOnlinePlayer(s.guid, s.raceId, s.genderId, s.appearanceBytes, s.facialFeatures, s.x, s.y, s.z, s.orientation);
-        // Apply any equipment updates that arrived before the player was spawned.
-        auto pit = pendingOnlinePlayerEquipment_.find(s.guid);
-        if (pit != pendingOnlinePlayerEquipment_.end()) {
-            deferredEquipmentQueue_.emplace_back(s.guid, pit->second);
-            pendingOnlinePlayerEquipment_.erase(pit);
-        }
-        processed++;
+    spawnOnlinePlayer(s.guid, s.raceId, s.genderId, s.appearanceBytes, s.facialFeatures, s.x, s.y, s.z, s.orientation);
+    // Apply any equipment updates that arrived before the player was spawned.
+    return true;
+    auto pit = pendingOnlinePlayerEquipment_.find(s.guid);
+    if (pit != pendingOnlinePlayerEquipment_.end()) {
+        deferredEquipmentQueue_.emplace_back(s.guid, pit->second);
+        pendingOnlinePlayerEquipment_.erase(pit);
     }
 }
 
@@ -753,35 +747,25 @@ std::vector<std::string> EntitySpawner::resolveEquipmentTexturePaths(uint64_t gu
     return paths;
 }
 
-void EntitySpawner::processAsyncEquipmentResults() {
-    for (auto it = asyncEquipmentLoads_.begin(); it != asyncEquipmentLoads_.end(); ) {
-        if (!it->future.valid() ||
-            it->future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
-            ++it;
-            continue;
-        }
-        auto result = it->future.get();
-        it = asyncEquipmentLoads_.erase(it);
+void EntitySpawner::applyEquipmentResult(std::vector<AsyncEquipmentLoad>::iterator ready) {
+    auto result = ready->future.get();
+    asyncEquipmentLoads_.erase(ready);
 
-        auto* charRenderer = renderer_ ? renderer_->getCharacterRenderer() : nullptr;
-        if (!charRenderer) continue;
+    auto* charRenderer = renderer_ ? renderer_->getCharacterRenderer() : nullptr;
+    if (!charRenderer) return;
 
-        // Parsed already, so attaching them only has to upload.
-        for (auto& [path, model] : result.itemModels) {
-            attachmentModelData_.try_emplace(path, std::move(model));
-        }
+    // Set pre-decoded cache so compositeWithRegions skips synchronous BLP decode
+    charRenderer->setPredecodedBLPCache(&result.predecodedTextures);
+    setOnlinePlayerEquipment(result.guid, result.displayInfoIds, result.inventoryTypes);
+    charRenderer->setPredecodedBLPCache(nullptr);
 
-        // Set pre-decoded cache so compositeWithRegions skips synchronous BLP decode
-        charRenderer->setPredecodedBLPCache(&result.predecodedTextures);
-        setOnlinePlayerEquipment(result.guid, result.displayInfoIds, result.inventoryTypes);
-        charRenderer->setPredecodedBLPCache(nullptr);
+    // Parsed already, so attaching them only has to upload.
+    for (auto& [path, model] : result.itemModels) {
+        attachmentModelData_.try_emplace(path, std::move(model));
     }
 }
 
 void EntitySpawner::processDeferredEquipmentQueue() {
-    // First, finalize any completed async pre-decodes
-    processAsyncEquipmentResults();
-
     if (deferredEquipmentQueue_.empty()) return;
     // Limit in-flight async equipment loads
     if (asyncEquipmentLoads_.size() >= 2) return;

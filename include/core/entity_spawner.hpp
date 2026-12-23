@@ -576,7 +576,7 @@ private:
         std::future<PreparedEquipmentUpdate> future;
     };
     std::vector<AsyncEquipmentLoad> asyncEquipmentLoads_;
-    void processAsyncEquipmentResults();
+    void applyEquipmentResult(std::vector<AsyncEquipmentLoad>::iterator ready);
     std::vector<std::string> resolveEquipmentTexturePaths(uint64_t guid,
         const std::array<uint32_t, 19>& displayInfoIds,
         const std::array<uint8_t, 19>& inventoryTypes) const;
@@ -599,7 +599,9 @@ private:
     };
     std::deque<PendingPlayerSpawn> pendingPlayerSpawns_;
     std::unordered_set<uint64_t> pendingPlayerSpawnGuids_;
-    void processPlayerSpawnQueue();
+    /// Spawns at most one queued player. True when it tried to.
+    bool processPlayerSpawnQueue();
+    bool playerSpawnedLastUpdate_ = false;
 
     // --- GameObject instances ---
     struct GameObjectInstanceInfo {

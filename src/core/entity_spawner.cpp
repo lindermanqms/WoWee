@@ -81,9 +81,19 @@ void EntitySpawner::update() {
         ~BatchGuard() { if (ctx) ctx->endUploadBatch(); }
     } batchGuard{uploadCtx};
 
-    processPlayerSpawnQueue();
+    // A body and a set of gear are each milliseconds of compositing, so they
+    // take turns: never both in one frame, and neither starves the other.
+    const auto gearReady = std::ranges::find_if(asyncEquipmentLoads_, [](const auto& load) {
+        return load.future.valid() &&
+               load.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    const bool spawnTurn = gearReady == asyncEquipmentLoads_.end() || !playerSpawnedLastUpdate_;
+    playerSpawnedLastUpdate_ = spawnTurn && processPlayerSpawnQueue();
     processCreatureSpawnQueue();
     processAsyncNpcCompositeResults();
+    if (!playerSpawnedLastUpdate_ && gearReady != asyncEquipmentLoads_.end()) {
+        applyEquipmentResult(gearReady);
+    }
     processDeferredEquipmentQueue();
     processGameObjectSpawnQueue();
     processPendingTransportRegistrations();
