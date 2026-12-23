@@ -1216,6 +1216,7 @@ void WMORenderer::setInstanceTransform(uint32_t instanceId, const glm::mat4& tra
     auto idxIt = instanceIndexById.find(instanceId);
     if (idxIt == instanceIndexById.end()) return;
     auto& inst = instances[idxIt->second];
+    if (inst.modelMatrix == transform) return;  // moored
     const glm::vec3 filedMin = inst.worldBoundsMin;
     const glm::vec3 filedMax = inst.worldBoundsMax;
 

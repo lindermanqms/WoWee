@@ -63,6 +63,8 @@ struct TerrainTile {
     // Instance IDs for cleanup on unload
     std::vector<uint32_t> wmoInstanceIds;
     std::vector<uint32_t> wmoUniqueIds;  // For WMO dedup cleanup on unload
+    /// Some of its doodads are gone already, so it cannot be kept.
+    bool unloadBegun = false;
     std::vector<uint32_t> m2InstanceIds;
     std::vector<uint32_t> doodadUniqueIds;  // For dedup cleanup on unload
 };

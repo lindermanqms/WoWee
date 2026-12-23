@@ -679,6 +679,8 @@ void TransportManager::setInstanceHidden(const ActiveTransport& transport, bool 
 
 void TransportManager::pushTransform(ActiveTransport& transport) {
     setInstanceHidden(transport, !transport.onThisMap);
+    // Sailing another continent: its next push here puts it where it is.
+    if (!transport.onThisMap) return;
     if (transport.isM2) {
         if (m2Renderer_) m2Renderer_->setInstanceTransform(transport.wmoInstanceId, transport.transform);
     } else {

@@ -3,6 +3,8 @@
 #include <chrono>
 
 #include <algorithm>
+#include <span>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <ranges>
@@ -1130,9 +1132,11 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
     // a left or right edge from the top down, and a top or bottom one from the
     // left, whatever order they were set in.
     struct Constraint { float f; float target; float rank; };
-    std::vector<Constraint> cx, cy;
-    cx.reserve(w->anchors.size());
-    cy.reserve(w->anchors.size());
+    // On the stack, one per named point: this runs for every visible widget
+    // every frame, and two allocations each were most of what it cost.
+    constexpr size_t kPoints = 9;
+    std::array<Constraint, kPoints> bufX, bufY;
+    size_t count = 0;
 
     for (const Anchor& a : w->anchors) {
         const Widget* rel = (a.relativeTo != 0) ? get(a.relativeTo) : parent;
@@ -1146,11 +1150,14 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
         const AnchorPoint mp = resolveAnchorPoint(a.point);
         // The offset is in this frame's units; the anchor it hangs from is
         // already resolved, so only the offset is scaled.
-        cx.push_back({.f = mp.fx, .target = relLeft   + rp.fx * relW + a.x * es, .rank = mp.fy});
-        cy.push_back({.f = mp.fy, .target = relBottom + rp.fy * relH + a.y * es, .rank = 1.0f - mp.fx});
+        if (count == kPoints) break;
+        bufX[count] = {.f = mp.fx, .target = relLeft   + rp.fx * relW + a.x * es, .rank = mp.fy};
+        bufY[count] = {.f = mp.fy, .target = relBottom + rp.fy * relH + a.y * es, .rank = 1.0f - mp.fx};
+        ++count;
     }
 
-    auto solveAxis = [](const std::vector<Constraint>& cs, float explicitSize,
+    const std::span<const Constraint> cx(bufX.data(), count), cy(bufY.data(), count);
+    auto solveAxis = [](std::span<const Constraint> cs, float explicitSize,
                         float parentOrigin, float parentSize,
                         float& outOrigin, float& outSize) {
         if (cs.empty()) {

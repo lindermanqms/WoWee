@@ -312,15 +312,6 @@ void EntitySpawner::processCreatureSpawnQueue(bool unlimited) {
         if (!creatureLookupsBuilt_) return;
     }
 
-    // Dressing a creature uploads its skins, and outside a batch each upload
-    // waits for the graphics card: a 15 ms stall as somebody came into view.
-    auto* uploadCtx = renderer_ ? renderer_->getVkContext() : nullptr;
-    if (uploadCtx) uploadCtx->beginUploadBatch();
-    struct BatchGuard {
-        rendering::VkContext* ctx;
-        ~BatchGuard() { if (ctx) ctx->endUploadBatch(); }
-    } batchGuard{uploadCtx};
-
     int processed = 0;
     int asyncLaunched = 0;
     size_t rotationsLeft = pendingCreatureSpawns_.size();
@@ -695,8 +686,10 @@ void EntitySpawner::processPlayerSpawnQueue() {
     if (pendingPlayerSpawns_.empty()) return;
     if (!assetManager_ || !assetManager_->isInitialized()) return;
 
+    // One a frame. Each is several milliseconds of skin and model, and people
+    // walk into view together.
     int processed = 0;
-    while (!pendingPlayerSpawns_.empty() && processed < MAX_SPAWNS_PER_FRAME) {
+    while (!pendingPlayerSpawns_.empty() && processed < 1) {
         PendingPlayerSpawn s = pendingPlayerSpawns_.front();
         pendingPlayerSpawns_.erase(pendingPlayerSpawns_.begin());
         pendingPlayerSpawnGuids_.erase(s.guid);
@@ -1348,34 +1341,37 @@ void EntitySpawner::processPendingTransportDoodads() {
             // resolve leaves isValid() false and drops the piece; that is the
             // one worth naming loudly.
             uint32_t doodadModelId = static_cast<uint32_t>(std::hash<std::string>{}(doodadTemplate.m2Path));
-            auto m2Data = assetManager_->readFile(doodadTemplate.m2Path);
-            if (m2Data.empty()) {
-                LOG_WARNING("Transport doodad missing: ", doodadTemplate.m2Path);
-                continue;
-            }
+            // A ship is thirty barrels: read and parsed once, not once each.
+            if (!m2Renderer->hasModel(doodadModelId)) {
+                auto m2Data = assetManager_->readFile(doodadTemplate.m2Path);
+                if (m2Data.empty()) {
+                    LOG_WARNING("Transport doodad missing: ", doodadTemplate.m2Path);
+                    continue;
+                }
 
-            pipeline::M2Model m2Model = pipeline::M2Loader::load(m2Data);
-            if (m2Model.name.empty()) m2Model.name = doodadTemplate.m2Path;
-            std::string skinPath = pipeline::skinPathForM2(doodadTemplate.m2Path);
-            std::vector<uint8_t> skinData = assetManager_->readFile(skinPath);
-            if (!skinData.empty() && m2Model.version >= 264) {
-                pipeline::M2Loader::loadSkin(skinData, m2Model);
-            } else if (skinData.empty() && m2Model.version >= 264) {
-                LOG_WARNING("Transport doodad ", doodadTemplate.m2Path, " is version ",
-                            m2Model.version, " and its skin '", skinPath,
-                            "' did not resolve - it has no indices and will be skipped");
-            }
-            if (!m2Model.isValid()) {
-                LOG_WARNING("Transport doodad unusable: ", doodadTemplate.m2Path,
-                            " version=", m2Model.version,
-                            " verts=", m2Model.vertices.size(),
-                            " indices=", m2Model.indices.size());
-                continue;
-            }
+                pipeline::M2Model m2Model = pipeline::M2Loader::load(m2Data);
+                if (m2Model.name.empty()) m2Model.name = doodadTemplate.m2Path;
+                std::string skinPath = pipeline::skinPathForM2(doodadTemplate.m2Path);
+                std::vector<uint8_t> skinData = assetManager_->readFile(skinPath);
+                if (!skinData.empty() && m2Model.version >= 264) {
+                    pipeline::M2Loader::loadSkin(skinData, m2Model);
+                } else if (skinData.empty() && m2Model.version >= 264) {
+                    LOG_WARNING("Transport doodad ", doodadTemplate.m2Path, " is version ",
+                                m2Model.version, " and its skin '", skinPath,
+                                "' did not resolve - it has no indices and will be skipped");
+                }
+                if (!m2Model.isValid()) {
+                    LOG_WARNING("Transport doodad unusable: ", doodadTemplate.m2Path,
+                                " version=", m2Model.version,
+                                " verts=", m2Model.vertices.size(),
+                                " indices=", m2Model.indices.size());
+                    continue;
+                }
 
-            if (!m2Renderer->loadModel(m2Model, doodadModelId)) {
-                LOG_WARNING("Transport doodad failed to upload: ", doodadTemplate.m2Path);
-                continue;
+                if (!m2Renderer->loadModel(m2Model, doodadModelId)) {
+                    LOG_WARNING("Transport doodad failed to upload: ", doodadTemplate.m2Path);
+                    continue;
+                }
             }
             // Created at the origin and moved into place by the parent WMO's
             // transform, so its position here is a placeholder and must not be

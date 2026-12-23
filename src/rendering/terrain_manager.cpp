@@ -1132,7 +1132,7 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             // steps: a 286-group WMO took 131ms to upload in one go, against
             // this phase's 8ms budget. Uploading two per step when the workers
             // were idle only doubled that worst case.
-            constexpr float kWmoGroupBudgetMs = 6.0f;
+            constexpr float kWmoGroupBudgetMs = 3.0f;
             while (ft.wmoModelIndex < pending->wmoModels.size()) {
                 auto& wmoReady = pending->wmoModels[ft.wmoModelIndex];
                 if (wmoReady.uniqueId != 0 && placedWmoIds.count(wmoReady.uniqueId)) {
@@ -1461,12 +1461,13 @@ void TerrainManager::processReadyTiles() {
     // a fence, but DON'T wait.  The fence is polled on subsequent frames.
     // This eliminates the main-thread stall from vkWaitForFences entirely.
     //
-    // Time-budgeted: yield after 8ms to prevent main-loop stalls. Each
+    // Time-budgeted: yield after 3ms to prevent main-loop stalls. Each
     // advanceFinalization step is designed to be small, but texture uploads
     // and M2 model loads can occasionally spike. The budget ensures we
     // spread heavy tiles across multiple frames instead of blocking.
     const auto budgetStart = std::chrono::steady_clock::now();
-    const float budgetMs = taxiStreamingMode_ ? 16.0f : 8.0f;
+    // Half of what is left of a 60 FPS frame, not all of it, while on foot.
+    const float budgetMs = taxiStreamingMode_ ? 16.0f : 3.0f;
 
     if (vkCtx) vkCtx->beginUploadBatch();
 
@@ -1537,7 +1538,13 @@ void TerrainManager::processPendingUnloads() {
     // is unusually large (e.g. after a long, fast taxi flight). Taxi mode gets a
     // larger budget, matching processReadyTiles()'s existing taxi-aware budget.
     const auto budgetStart = std::chrono::steady_clock::now();
-    const float budgetMs = taxiStreamingMode_ ? 16.0f : 8.0f;
+    // Small while few wait, or crossing into a tile was a 20 ms frame for each
+    // one left behind; the full budget once they pile up.
+    const float budgetMs = taxiStreamingMode_ ? 16.0f : (pendingUnloadQueue_.size() > 12 ? 8.0f : 2.0f);
+    const auto spentMs = [&] {
+        return std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - budgetStart).count();
+    };
 
     size_t unloaded = 0;
     while (!pendingUnloadQueue_.empty()) {
@@ -1549,14 +1556,34 @@ void TerrainManager::processPendingUnloads() {
         // would pop visible terrain out from under them.
         int dx = coord.x - currentTile.x;
         int dy = coord.y - currentTile.y;
-        if (dx*dx + dy*dy <= unloadRadius*unloadRadius) continue;
+        const bool backInRange = dx*dx + dy*dy <= unloadRadius*unloadRadius;
+        const auto loaded = loadedTiles.find(coord);
+        const bool begun = loaded != loadedTiles.end() && loaded->second->unloadBegun;
+        if (backInRange && !begun) continue;
+
+        // Its doodads a handful at a time, thousands of them being what a tile
+        // costs. One that has lost some goes all the way, whoever comes back.
+        if (m2Renderer && loaded != loadedTiles.end()) {
+            constexpr size_t kSlice = 32;
+            auto& ids = loaded->second->m2InstanceIds;
+            while (!ids.empty() && spentMs() < budgetMs) {
+                loaded->second->unloadBegun = true;
+                const size_t keep = ids.size() - std::min(kSlice, ids.size());
+                m2Renderer->removeInstances({ids.begin() + static_cast<std::ptrdiff_t>(keep), ids.end()});
+                ids.resize(keep);
+            }
+            if (!ids.empty()) {
+                pendingUnloadQueue_.push_front(coord);
+                break;
+            }
+        }
 
         unloadTile(coord.x, coord.y);
         unloaded++;
+        // Streaming only looks again on crossing a border: ask it to now.
+        if (backInRange) lastStreamTile = {.x = -1, .y = -1};
 
-        const float elapsed = std::chrono::duration<float, std::milli>(
-            std::chrono::steady_clock::now() - budgetStart).count();
-        if (elapsed >= budgetMs) break;
+        if (spentMs() >= budgetMs) break;
     }
 
     if (unloaded > 0) {

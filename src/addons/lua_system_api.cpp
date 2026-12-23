@@ -9,6 +9,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
 #include <ranges>
 #include <set>
 #include <utility>
@@ -1737,6 +1738,11 @@ std::string storedCVarValue(const std::string& key, const std::string& fallback)
     toLowerInPlace(wanted);
     if (auto it = cvarStore().find(wanted); it != cvarStore().end()) return it->second;
 
+    // Asked every frame for some settings nobody has set, so an absent key is
+    // looked for in the file once. Setting it puts it in the store above.
+    static std::unordered_set<std::string> absent;
+    if (absent.contains(wanted)) return fallback;
+
     std::ifstream in(cvarStorePath());
     if (!in.is_open()) return fallback;
     std::string line;
@@ -1747,6 +1753,7 @@ std::string storedCVarValue(const std::string& key, const std::string& fallback)
         toLowerInPlace(k);
         if (k == wanted) return line.substr(eq + 1);
     }
+    absent.insert(wanted);
     return fallback;
 }
 

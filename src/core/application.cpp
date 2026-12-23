@@ -4752,7 +4752,15 @@ void Application::render() {
 
             });
             runRenderStage("addonWidgets/portrait", [&] {
-                if (portrait) {
+                // A frame hidden by the interface in use still owns its portrait,
+                // and each is a whole offscreen pass nobody would see.
+                const auto anyVisible = [&](const std::vector<uint32_t>& ids) {
+                    return std::ranges::any_of(ids, [&](uint32_t id) {
+                        const ui::Widget* w = widgets.get(id);
+                        return w && w->visible;
+                    });
+                };
+                if (portrait && (portrait->visible || anyVisible(widgets.playerPortraits()))) {
                     sizeFor(unitPortrait_, portrait);
                     unitPortrait_.update(*gameHandler, assetManager.get(),
                                          renderer.get(), io.DeltaTime);
@@ -4833,7 +4841,7 @@ void Application::render() {
                     const auto& claimed = widgets.portraitsFor(face.unit);
                     const auto& alsoClaimed = face.alias
                         ? widgets.portraitsFor(face.alias) : kNoAlias;
-                    if (claimed.empty() && alsoClaimed.empty()) continue;
+                    if (!anyVisible(claimed) && !anyVisible(alsoClaimed)) continue;
 
                     bool built = false;
                     face.portrait->setFraming(ui::UnitPortrait::Framing::Face);

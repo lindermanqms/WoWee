@@ -72,6 +72,15 @@ void EntitySpawner::initialize() {
 }
 
 void EntitySpawner::update() {
+    // Everything below uploads skins and models, and outside a batch each
+    // upload waits for the graphics card: 15 ms as somebody came into view.
+    auto* uploadCtx = renderer_ ? renderer_->getVkContext() : nullptr;
+    if (uploadCtx) uploadCtx->beginUploadBatch();
+    struct BatchGuard {
+        rendering::VkContext* ctx;
+        ~BatchGuard() { if (ctx) ctx->endUploadBatch(); }
+    } batchGuard{uploadCtx};
+
     processPlayerSpawnQueue();
     processCreatureSpawnQueue();
     processAsyncNpcCompositeResults();
