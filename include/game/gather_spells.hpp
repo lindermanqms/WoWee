@@ -18,10 +18,10 @@
 
 namespace wowee::game {
 
-/// Mining, Apprentice through Grand Master.
-inline constexpr uint32_t kMiningRanks[] = {2575, 2576, 3564, 10248, 29354};
-/// Herb Gathering, the same five tiers.
-inline constexpr uint32_t kHerbRanks[] = {2366, 2368, 3570, 11993, 28695};
+/// Mining, Apprentice through Grand Master (SkillLineAbility.dbc skill 186).
+inline constexpr uint32_t kMiningRanks[] = {2575, 2576, 3564, 10248, 29354, 50310};
+/// Herb Gathering, Apprentice through Grand Master (SkillLineAbility.dbc skill 182).
+inline constexpr uint32_t kHerbRanks[] = {2366, 2368, 3570, 11993, 28695, 50300};
 
 inline constexpr size_t kMiningRankCount = sizeof(kMiningRanks) / sizeof(kMiningRanks[0]);
 inline constexpr size_t kHerbRankCount = sizeof(kHerbRanks) / sizeof(kHerbRanks[0]);

@@ -18,14 +18,14 @@
 
 using namespace wowee::game;
 
-TEST_CASE("the five mining ranks", "[gather]") {
+TEST_CASE("the six mining ranks", "[gather]") {
     const std::vector<uint32_t> ranks(kMiningRanks, kMiningRanks + kMiningRankCount);
-    CHECK(ranks == std::vector<uint32_t>{2575, 2576, 3564, 10248, 29354});
+    CHECK(ranks == std::vector<uint32_t>{2575, 2576, 3564, 10248, 29354, 50310});
 }
 
-TEST_CASE("the five herbalism ranks", "[gather]") {
+TEST_CASE("the six herbalism ranks", "[gather]") {
     const std::vector<uint32_t> ranks(kHerbRanks, kHerbRanks + kHerbRankCount);
-    CHECK(ranks == std::vector<uint32_t>{2366, 2368, 3570, 11993, 28695});
+    CHECK(ranks == std::vector<uint32_t>{2366, 2368, 3570, 11993, 28695, 50300});
 }
 
 TEST_CASE("every rank is recognised as its own profession", "[gather]") {
