@@ -334,6 +334,14 @@ void EntitySpawner::queueGameObjectSpawn(uint64_t guid, uint32_t entry, uint32_t
 void EntitySpawner::queuePlayerEquipment(uint64_t guid,
                                           const std::array<uint32_t, 19>& displayInfoIds,
                                           const std::array<uint8_t, 19>& inventoryTypes) {
+    // Only the latest set matters, so it takes the place of one still waiting.
+    const auto waiting = std::ranges::find_if(deferredEquipmentQueue_, [guid](const auto& queued) {
+        return queued.first == guid;
+    });
+    if (waiting != deferredEquipmentQueue_.end()) {
+        waiting->second = {displayInfoIds, inventoryTypes};
+        return;
+    }
     deferredEquipmentQueue_.push_back({guid, {displayInfoIds, inventoryTypes}});
 }
 

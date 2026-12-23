@@ -573,6 +573,7 @@ private:
         std::unordered_map<std::string, std::shared_ptr<pipeline::M2Model>> itemModels;
     };
     struct AsyncEquipmentLoad {
+        uint64_t guid = 0;
         std::future<PreparedEquipmentUpdate> future;
     };
     std::vector<AsyncEquipmentLoad> asyncEquipmentLoads_;

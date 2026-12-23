@@ -692,12 +692,12 @@ bool EntitySpawner::processPlayerSpawnQueue() {
 
     spawnOnlinePlayer(s.guid, s.raceId, s.genderId, s.appearanceBytes, s.facialFeatures, s.x, s.y, s.z, s.orientation);
     // Apply any equipment updates that arrived before the player was spawned.
-    return true;
     auto pit = pendingOnlinePlayerEquipment_.find(s.guid);
     if (pit != pendingOnlinePlayerEquipment_.end()) {
         deferredEquipmentQueue_.emplace_back(s.guid, pit->second);
         pendingOnlinePlayerEquipment_.erase(pit);
     }
+    return true;
 }
 
 std::vector<std::string> EntitySpawner::resolveEquipmentTexturePaths(uint64_t guid,
@@ -749,15 +749,15 @@ void EntitySpawner::applyEquipmentResult(std::vector<AsyncEquipmentLoad>::iterat
     auto* charRenderer = renderer_ ? renderer_->getCharacterRenderer() : nullptr;
     if (!charRenderer) return;
 
-    // Set pre-decoded cache so compositeWithRegions skips synchronous BLP decode
-    charRenderer->setPredecodedBLPCache(&result.predecodedTextures);
-    setOnlinePlayerEquipment(result.guid, result.displayInfoIds, result.inventoryTypes);
-    charRenderer->setPredecodedBLPCache(nullptr);
-
     // Parsed already, so attaching them only has to upload.
     for (auto& [path, model] : result.itemModels) {
         attachmentModelData_.try_emplace(path, std::move(model));
     }
+
+    // Set pre-decoded cache so compositeWithRegions skips synchronous BLP decode
+    charRenderer->setPredecodedBLPCache(&result.predecodedTextures);
+    setOnlinePlayerEquipment(result.guid, result.displayInfoIds, result.inventoryTypes);
+    charRenderer->setPredecodedBLPCache(nullptr);
 }
 
 void EntitySpawner::processDeferredEquipmentQueue() {
@@ -765,8 +765,16 @@ void EntitySpawner::processDeferredEquipmentQueue() {
     // Limit in-flight async equipment loads
     if (asyncEquipmentLoads_.size() >= 2) return;
 
-    auto [guid, equipData] = deferredEquipmentQueue_.front();
-    deferredEquipmentQueue_.erase(deferredEquipmentQueue_.begin());
+    // One at a time per player: two could finish out of order, and the older set
+    // would be the one left on.
+    const auto next = std::ranges::find_if(deferredEquipmentQueue_, [this](const auto& queued) {
+        return std::ranges::none_of(asyncEquipmentLoads_, [&queued](const auto& load) {
+            return load.guid == queued.first;
+        });
+    });
+    if (next == deferredEquipmentQueue_.end()) return;
+    auto [guid, equipData] = *next;
+    deferredEquipmentQueue_.erase(next);
 
     // Resolve all texture paths that compositeWithRegions will need
     auto texturePaths = resolveEquipmentTexturePaths(guid, equipData.first, equipData.second);
@@ -807,6 +815,7 @@ void EntitySpawner::processDeferredEquipmentQueue() {
     auto displayInfoIds = equipData.first;
     auto inventoryTypes = equipData.second;
     AsyncEquipmentLoad load;
+    load.guid = guid;
     load.future = std::async(std::launch::async,
         [am, guid, displayInfoIds, inventoryTypes, paths = std::move(texturePaths),
          items = std::move(unparsedItems)]() mutable -> PreparedEquipmentUpdate {
