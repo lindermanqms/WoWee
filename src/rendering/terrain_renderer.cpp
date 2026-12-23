@@ -1,5 +1,6 @@
 #include "rendering/terrain_vertex.hpp"
 #include "rendering/shadow_params.hpp"
+#include "rendering/erase_parallel.hpp"
 #include "rendering/terrain_renderer.hpp"
 #include "rendering/rt_scene.hpp"
 #include "rendering/vk_context.hpp"
@@ -1188,23 +1189,14 @@ void TerrainRenderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSp
 }
 
 void TerrainRenderer::removeTile(int tileX, int tileY) {
-    // A tile's chunks lie side by side, so they go as one run. Taken one at a
-    // time each of the 256 moved the forty thousand behind it, which was most
-    // of a 60 ms frame for every tile left behind.
-    const auto ofTile = [tileX, tileY](const TerrainChunkGPU& c) {
-        return c.tileX == tileX && c.tileY == tileY;
-    };
-    chunkSpheres();  // one per chunk, so the same run comes out of both
-    std::ptrdiff_t removed = 0;
-    auto first = std::find_if(chunks.begin(), chunks.end(), ofTile);
-    while (first != chunks.end()) {
-        const auto last = std::find_if_not(first, chunks.end(), ofTile);
-        for (auto it = first; it != last; ++it) destroyChunkGPU(*it);
-        const auto at = chunkSpheres_.begin() + (first - chunks.begin());
-        chunkSpheres_.erase(at, at + (last - first));
-        removed += last - first;
-        first = std::find_if(chunks.erase(first, last), chunks.end(), ofTile);
-    }
+    // All of them in one pass. Taken one at a time each of the 256 moved the
+    // forty thousand behind it, which was most of a 60 ms frame for every tile
+    // left behind.
+    chunkSpheres();  // brings the spheres up to one per chunk
+    const size_t removed = eraseParallel(
+        chunks, chunkSpheres_,
+        [tileX, tileY](const TerrainChunkGPU& c) { return c.tileX == tileX && c.tileY == tileY; },
+        [this](TerrainChunkGPU& c) { destroyChunkGPU(c); });
     if (removed > 0) {
         LOG_DEBUG("Removed ", removed, " terrain chunks for tile [", tileX, ",", tileY, "]");
     }

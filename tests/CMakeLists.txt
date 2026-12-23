@@ -2031,6 +2031,12 @@ wowee_add_test(test_helper_creature_models
 wowee_add_test(test_terrain_slope_limit
     SOURCES test_terrain_slope_limit.cpp)
 
+# ── test_erase_parallel ─────────────────────────────────────
+# Taking a tile's chunks out of the list of all of them. An end() read before
+# the erase and used after it destroyed live chunks and the memory past them.
+wowee_add_test(test_erase_parallel
+    SOURCES test_erase_parallel.cpp)
+
 # ── test_stream_budget ──────────────────────────────────────
 # The time a frame gives to loading and unloading terrain, one amount for
 # both. With one each they added up on the frames that cross a tile border.
