@@ -563,14 +563,13 @@ void SocialHandler::registerOpcodes(DispatchTable& table) {
     table[Opcode::SMSG_GROUP_DECLINE] = [this](network::Packet& packet) { handleGroupDecline(packet); };
     table[Opcode::SMSG_GROUP_LIST] = [this](network::Packet& packet) { handleGroupList(packet); };
     table[Opcode::SMSG_GROUP_DESTROYED] = [this](network::Packet& /*packet*/) {
-        partyData.members.clear();
-        partyData.memberCount = 0;
-        partyData.leaderGuid = 0;
+        const bool wasRaid = groupIsRaid(partyData.groupType);
+        partyData = GroupListData{};
         owner_.addUIError("Your party has been disbanded.");
         owner_.addSystemChatMessage("Your party has been disbanded.");
         if (owner_.addonEventCallbackRef()) {
-            owner_.addonEventCallbackRef()("GROUP_ROSTER_UPDATE", {});
             owner_.addonEventCallbackRef()("PARTY_MEMBERS_CHANGED", {});
+            if (wasRaid) owner_.addonEventCallbackRef()("RAID_ROSTER_UPDATE", {});
         }
     };
     table[Opcode::SMSG_GROUP_CANCEL] = [this](network::Packet& /*packet*/) {
@@ -1986,10 +1985,11 @@ void SocialHandler::leaveGroup() {
     if (owner_.getState() != WorldState::IN_WORLD || !owner_.getSocket()) return;
     auto packet = GroupDisbandPacket::build();
     owner_.getSocket()->send(packet);
+    const bool wasRaid = groupIsRaid(partyData.groupType);
     partyData = GroupListData{};
     if (owner_.addonEventCallbackRef()) {
-        owner_.addonEventCallbackRef()("GROUP_ROSTER_UPDATE", {});
         owner_.addonEventCallbackRef()("PARTY_MEMBERS_CHANGED", {});
+        if (wasRaid) owner_.addonEventCallbackRef()("RAID_ROSTER_UPDATE", {});
     }
 }
 
@@ -2302,7 +2302,6 @@ void SocialHandler::handleGroupList(network::Packet& packet) {
             owner_.addonEventCallbackRef()("PARTY_LOOT_METHOD_CHANGED", {});
     }
     if (owner_.addonEventCallbackRef()) {
-        owner_.addonEventCallbackRef()("GROUP_ROSTER_UPDATE", {});
         owner_.addonEventCallbackRef()("PARTY_MEMBERS_CHANGED", {});
         // The roles came with this roster and UnitGroupRolesAssigned reads them
         // straight out of it. The player frame draws its tank or healer badge
@@ -2316,11 +2315,11 @@ void SocialHandler::handleGroupList(network::Packet& packet) {
 
 void SocialHandler::handleGroupUninvite(network::Packet& packet) {
     (void)packet;
+    const bool wasRaid = groupIsRaid(partyData.groupType);
     partyData = GroupListData{};
     if (owner_.addonEventCallbackRef()) {
-        owner_.addonEventCallbackRef()("GROUP_ROSTER_UPDATE", {});
         owner_.addonEventCallbackRef()("PARTY_MEMBERS_CHANGED", {});
-        owner_.addonEventCallbackRef()("RAID_ROSTER_UPDATE", {});
+        if (wasRaid) owner_.addonEventCallbackRef()("RAID_ROSTER_UPDATE", {});
     }
     owner_.addUIError("You have been removed from the group.");
     owner_.addSystemChatMessage("You have been removed from the group.");
@@ -4833,7 +4832,8 @@ void SocialHandler::handleGroupSetLeader(network::Packet& packet) {
     if (!leaderName.empty())
         owner_.addSystemChatMessage(leaderName + " is now the group leader.");
     owner_.fireAddonEvent("PARTY_LEADER_CHANGED", {});
-    owner_.fireAddonEvent("GROUP_ROSTER_UPDATE", {});
+    owner_.fireAddonEvent("PARTY_MEMBERS_CHANGED", {});
+    if (groupIsRaid(pd.groupType)) owner_.fireAddonEvent("RAID_ROSTER_UPDATE", {});
 }
 
 // ============================================================
