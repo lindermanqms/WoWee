@@ -762,22 +762,22 @@ static int lua_GetItemInfo(lua_State* L) {
 //          4=Epic(purple), 5=Legendary(orange), 6=Artifact(gold), 7=Heirloom(gold)
 static int lua_GetItemQualityColor(lua_State* L) {
     int q = static_cast<int>(luaL_checknumber(L, 1));
-    struct QC { float r, g, b; const char* hex; };
-    static const QC colors[] = {
-        {.r = 0.62f, .g = 0.62f, .b = 0.62f, .hex = "ff9d9d9d"}, // 0 Poor
-        {.r = 1.00f, .g = 1.00f, .b = 1.00f, .hex = "ffffffff"}, // 1 Common
-        {.r = 0.12f, .g = 1.00f, .b = 0.00f, .hex = "ff1eff00"}, // 2 Uncommon
-        {.r = 0.00f, .g = 0.44f, .b = 0.87f, .hex = "ff0070dd"}, // 3 Rare
-        {.r = 0.64f, .g = 0.21f, .b = 0.93f, .hex = "ffa335ee"}, // 4 Epic
-        {.r = 1.00f, .g = 0.50f, .b = 0.00f, .hex = "ffff8000"}, // 5 Legendary
-        {.r = 0.90f, .g = 0.80f, .b = 0.50f, .hex = "ffe6cc80"}, // 6 Artifact
-        {.r = 0.00f, .g = 0.80f, .b = 1.00f, .hex = "ff00ccff"}, // 7 Heirloom
+    struct QC { float r, g, b; };
+    static constexpr QC colors[] = {
+        {.r = 0.62f, .g = 0.62f, .b = 0.62f}, // 0 Poor
+        {.r = 1.00f, .g = 1.00f, .b = 1.00f}, // 1 Common
+        {.r = 0.12f, .g = 1.00f, .b = 0.00f}, // 2 Uncommon
+        {.r = 0.00f, .g = 0.44f, .b = 0.87f}, // 3 Rare
+        {.r = 0.64f, .g = 0.21f, .b = 0.93f}, // 4 Epic
+        {.r = 1.00f, .g = 0.50f, .b = 0.00f}, // 5 Legendary
+        {.r = 0.90f, .g = 0.80f, .b = 0.50f}, // 6 Artifact
+        {.r = 0.90f, .g = 0.80f, .b = 0.50f}, // 7 Heirloom (gold in 3.3.5a)
     };
     if (q < 0 || q > 7) q = 1;
     lua_pushnumber(L, colors[q].r);
     lua_pushnumber(L, colors[q].g);
     lua_pushnumber(L, colors[q].b);
-    lua_pushstring(L, colors[q].hex);
+    lua_pushstring(L, game::itemQualityColorHex(static_cast<uint32_t>(q)));
     return 4;
 }
 
