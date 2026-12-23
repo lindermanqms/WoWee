@@ -507,8 +507,70 @@ static uint32_t itemIdFromArg(lua_State* L, int index) {
         if (pos != std::string::npos) {
             try { return static_cast<uint32_t>(std::stoul(str.substr(pos + 5))); } catch (...) {}
         }
+        // A name works for an item this client has already met, no other.
+        if (auto* gh = str.empty() ? nullptr : getGameHandler(L)) {
+            for (const auto& [id, info] : gh->getItemInfoCache())
+                if (info.name == str) return id;
+        }
     }
     return 0;
+}
+
+// The questions action bars and ring menus ask about an item they hold by id,
+// link or name rather than by where it lies.
+
+// GetItemCooldown(item) → start, duration, enable
+static int lua_GetItemCooldown(lua_State* L) {
+    double start = 0.0, duration = 0.0;
+    itemUseCooldown(getGameHandler(L), itemIdFromArg(L, 1), start, duration);
+    lua_pushnumber(L, start);
+    lua_pushnumber(L, duration);
+    lua_pushnumber(L, 1);
+    return 3;
+}
+
+/// The spell an item casts when used, or zero for one that does nothing.
+static uint32_t itemUseSpell(const game::ItemQueryResponseData* info) {
+    if (!info || !info->valid) return 0;
+    for (const auto& spell : info->spells)
+        if (spell.spellId != 0 && spell.spellTrigger == 0) return spell.spellId;
+    return 0;
+}
+
+// IsUsableItem(item) → usable, notEnoughMana
+static int lua_IsUsableItem(lua_State* L) {
+    auto* gh = getGameHandler(L);
+    const uint32_t itemId = itemIdFromArg(L, 1);
+    const auto* info = gh && itemId != 0 ? gh->getItemInfo(itemId) : nullptr;
+    bool usable = itemUseSpell(info) != 0 && gh->getPlayerLevel() >= info->requiredLevel;
+    if (usable && gh->getInventory().countItem(itemId) == 0) {
+        usable = false;  // worn, or not carried at all
+        for (int e = 0; e < game::Inventory::NUM_EQUIP_SLOTS && !usable; ++e) {
+            const auto& worn = gh->getInventory().getEquipSlot(static_cast<game::EquipSlot>(e));
+            usable = !worn.empty() && worn.item.itemId == itemId;
+        }
+    }
+    lua_pushboolean(L, usable);
+    lua_pushboolean(L, 0);
+    return 2;
+}
+
+// IsItemInRange(item, unit) → 1, 0, or nil for one with no range to speak of
+static int lua_IsItemInRange(lua_State* L) {
+    auto* gh = getGameHandler(L);
+    if (!gh) return luaReturnNil(L);
+    std::string unit(luaL_optstring(L, 2, "target"));
+    toLowerInPlace(unit);
+    return pushSpellRangeAnswer(L, gh, itemUseSpell(gh->getItemInfo(itemIdFromArg(L, 1))),
+                                resolveUnitGuid(gh, unit));
+}
+
+// IsConsumableItem(item)
+static int lua_IsConsumableItem(lua_State* L) {
+    auto* gh = getGameHandler(L);
+    const auto* info = gh ? gh->getItemInfo(itemIdFromArg(L, 1)) : nullptr;
+    lua_pushboolean(L, info && info->valid && info->itemClass == 0);
+    return 1;
 }
 
 // IsDressableItem(item) → whether the dress-up model can wear or hold it
@@ -964,8 +1026,7 @@ uint32_t currencyListItemId(lua_State* L, int index) {
 static int lua_GetItemCount(lua_State* L) {
     auto* gh = getGameHandler(L);
     if (!gh) { return luaReturnZero(L); }
-    const uint32_t itemId = static_cast<uint32_t>(luaL_checknumber(L, 1));
-    lua_pushnumber(L, gh->getInventory().countItem(itemId));
+    lua_pushnumber(L, gh->getInventory().countItem(itemIdFromArg(L, 1)));
     return 1;
 }
 
@@ -3651,6 +3712,10 @@ void registerInventoryLuaAPI(lua_State* L) {
                 {"SetCurrencyBackpack", [](lua_State* L) -> int { (void)L; return 0; }},
                 {"SetCurrencyUnused",   [](lua_State* L) -> int { (void)L; return 0; }},
                 {"GetItemCount",      lua_GetItemCount},
+                {"GetItemCooldown",   lua_GetItemCooldown},
+                {"IsUsableItem",      lua_IsUsableItem},
+                {"IsItemInRange",     lua_IsItemInRange},
+                {"IsConsumableItem",  lua_IsConsumableItem},
                 {"GetItemFamily",     lua_GetItemFamily},
                 {"UseContainerItem",  lua_UseContainerItem},
                 // SortBags() - merge partial stacks, then order every bag slot.

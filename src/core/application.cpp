@@ -593,6 +593,10 @@ bool Application::initialize() {
         luaSvc.getClientSetting = [uim = uiManager.get()](const std::string& key) {
             return uim ? uim->getGameScreen().getSettingsPanel().settingValue(key) : std::string{};
         };
+        luaSvc.stopMouselook = [this]() {
+            if (renderer && renderer->getCameraController())
+                renderer->getCameraController()->releaseMouseCapture();
+        };
         luaSvc.quitApplication = [this]() {
             LOG_INFO("Exit Game with no session to leave - closing");
             if (window) window->setShouldClose(true);
@@ -2074,7 +2078,10 @@ void Application::run() {
         // Update application state
         try {
             FrameMark;
+            const auto updateStart = std::chrono::steady_clock::now();
             update(deltaTime);
+            noteStageTime("update, all of it", std::chrono::duration<float, std::milli>(
+                std::chrono::steady_clock::now() - updateStart).count());
         } catch (const std::bad_alloc& e) {
             LOG_ERROR("OOM during Application::update (state=", static_cast<int>(state),
                       ", dt=", deltaTime, "): ", e.what());
@@ -2089,7 +2096,10 @@ void Application::run() {
         }
         // Render
         try {
+            const auto renderStart = std::chrono::steady_clock::now();
             render();
+            noteStageTime("render, all of it", std::chrono::duration<float, std::milli>(
+                std::chrono::steady_clock::now() - renderStart).count());
         } catch (const std::bad_alloc& e) {
             LOG_ERROR("OOM during Application::render (state=", static_cast<int>(state), "): ", e.what());
             throw;
@@ -3932,7 +3942,10 @@ void Application::updateInGame(float deltaTime, const char*& updateCheckpoint) {
         }
     });
     if (addonManager_ && addonsLoaded_) {
+        const auto addonStart = std::chrono::steady_clock::now();
         addonManager_->update(deltaTime);
+        noteStageTime("addonManager->update", std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - addonStart).count());
     }
     // Always unsheath on combat engage.
     inGameStep = "auto-unsheathe";
@@ -4253,6 +4266,7 @@ void Application::update(float deltaTime) {
         }
         float ruMs = std::chrono::duration<float, std::milli>(
             std::chrono::steady_clock::now() - rendererUpdateStart).count();
+        noteStageTime("renderer->update", ruMs);
         if (ruMs > 50.0f) {
             LOG_WARNING("SLOW update stage 'renderer->update': ", ruMs, "ms");
         }

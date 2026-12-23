@@ -250,6 +250,7 @@ public:
     /// panel destroyed with focus inside it, or one that went invisible
     /// through a parent before the frame that would have noticed ran.
     [[nodiscard]] bool editBoxHasFocus() const;
+    [[nodiscard]] uint32_t focusedWidget() const { return focusedWid_; }
     /// Whether a visible Lua frame currently has the keyboard enabled, so
     /// typed characters have somewhere to go: StackSplitFrame takes the
     /// amount it is building from OnChar, not from OnKeyDown.

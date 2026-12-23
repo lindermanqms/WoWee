@@ -52,6 +52,9 @@ struct LuaServices {
     /// when there is no server, no character, and no handler to ask.
     std::function<void()> quitApplication;
 
+    // Let go of the camera a held mouse button is turning.
+    std::function<void()> stopMouselook;
+
     /// The anisotropy ceiling on new samplers - the game's Texture Filtering.
     std::function<void(float)> setAnisotropyLimit;
 

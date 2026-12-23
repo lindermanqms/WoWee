@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 #include <string>
+#include <vector>
 #include <map>
 #include <array>
 #include <set>
@@ -57,6 +58,15 @@ public:
     bool loadBindings(const std::string& path);
     bool loadBindingsWithLegacy(const std::string& path, const std::string& legacyPath);
     [[nodiscard]] bool saveBindings(const std::string& path) const;
+    /// Bindings an addon lays over the player's own for as long as it wants them:
+    /// never saved, and gone when their owner clears them. A priority one wins
+    /// over the others, and between equals the latest does. An empty command
+    /// takes back the owner's override of that key.
+    void setOverride(const void* owner, bool priority, const std::string& key, const std::string& command);
+    void clearOverrides(const void* owner);
+    void clearAllOverrides() { overrides_.clear(); }
+    /// The command laid over exactly this key, or empty.
+    [[nodiscard]] std::string overrideForKey(const std::string& key) const;
     // Exact lookup for editing; runtime resolution prefers the chord, then its base.
     [[nodiscard]] std::string commandForKey(const std::string& key) const;
     [[nodiscard]] std::string resolveBindingKey(const std::string& key) const;
@@ -104,6 +114,12 @@ public:
 private:
     KeybindingManager();
 
+    struct Override {
+        const void* owner = nullptr;
+        bool priority = false;
+        std::string command;
+    };
+    std::map<std::string, std::vector<Override>> overrides_;
     Bindings bindings_;
     Bindings controllerBindings_;
     std::set<std::string> migratedPaths_;

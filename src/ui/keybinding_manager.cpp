@@ -402,6 +402,10 @@ std::pair<std::string, std::string> KeybindingManager::resolve(const std::string
     if (!normalizeKey(key)) return {};
     const auto& rows = bindings(deviceForKey(key));
     const auto exact = [&](const std::string& identity) -> std::pair<std::string, std::string> {
+        // Only what a key press does goes through the overrides; the exact
+        // lookup is the editor asking what the player bound.
+        if (fallback)
+            if (auto over = overrideForKey(identity); !over.empty()) return {identity, over};
         for (const auto& [command, slots] : rows)
             if (slots[0] == identity || slots[1] == identity) return {identity, command};
         return {};
@@ -409,6 +413,30 @@ std::pair<std::string, std::string> KeybindingManager::resolve(const std::string
     auto matched = exact(key);
     const auto base = baseKey(key);
     return matched.second.empty() && fallback && base != key ? exact(base) : matched;
+}
+void KeybindingManager::setOverride(const void* owner, bool priority, const std::string& requestedKey,
+                                    const std::string& command) {
+    std::string key = requestedKey;
+    if (!normalizeKey(key)) return;
+    auto& laid = overrides_[key];
+    std::erase_if(laid, [&](const Override& o) { return o.owner == owner; });
+    if (!command.empty()) laid.push_back({owner, priority, command});
+    if (laid.empty()) overrides_.erase(key);
+}
+void KeybindingManager::clearOverrides(const void* owner) {
+    for (auto& [key, laid] : overrides_)
+        std::erase_if(laid, [&](const Override& o) { return o.owner == owner; });
+    std::erase_if(overrides_, [](const auto& entry) { return entry.second.empty(); });
+}
+std::string KeybindingManager::overrideForKey(const std::string& requestedKey) const {
+    std::string key = requestedKey;
+    if (!normalizeKey(key)) return {};
+    const auto it = overrides_.find(key);
+    if (it == overrides_.end()) return {};
+    const Override* best = nullptr;
+    for (const auto& o : it->second)
+        if (!best || o.priority >= best->priority) best = &o;
+    return best ? best->command : std::string{};
 }
 std::string KeybindingManager::commandForKey(const std::string& key) const { return resolve(key, false).second; }
 std::string KeybindingManager::resolveBindingKey(const std::string& key) const { return resolve(key, true).first; }

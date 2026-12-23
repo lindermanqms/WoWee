@@ -1635,7 +1635,11 @@ static int lua_GetControllerBindingKey(lua_State* L) {
 static int lua_GetBindingAction(lua_State* L) {
     seedBindingDefaults();
     const std::string key = luaL_checkstring(L, 1);
-    lua_pushstring(L, wowee::ui::KeybindingManager::getInstance().commandForKey(key).c_str());
+    const auto& manager = wowee::ui::KeybindingManager::getInstance();
+    // The second argument asks for what the key does now, overrides included.
+    std::string command = lua_toboolean(L, 2) ? manager.overrideForKey(key) : std::string{};
+    if (command.empty()) command = manager.commandForKey(key);
+    lua_pushstring(L, command.c_str());
     return 1;
 }
 
@@ -1770,22 +1774,108 @@ static int lua_RunBinding(lua_State* L) {
     lua_pop(L, 1);
     return 0;
 }
-// The override-binding family, none of which this client implements - only
-// the Click variant was ever *bound*, and the other four raised. They are
-// reached from restrictedframes.lua, the secure-frame machinery behind action
-// buttons and unit frames, so a raise there breaks the frame rather than the
-// binding. Bound alongside it, doing the same nothing.
-static int lua_SetOverrideBindingClick(lua_State* L) { (void)L; return 0; }
-static int lua_SetOverrideBinding(lua_State* L) { (void)L; return 0; }
-static int lua_SetOverrideBindingSpell(lua_State* L) { (void)L; return 0; }
-static int lua_SetOverrideBindingMacro(lua_State* L) { (void)L; return 0; }
-static int lua_SetOverrideBindingItem(lua_State* L) { (void)L; return 0; }
-static int lua_ClearOverrideBindings(lua_State* L) { (void)L; return 0; }
+// The override-binding family: SetOverrideBinding*(owner, priority, key, ...).
+//
+// Bindings an addon lays over the player's own - action bars point the number
+// keys at their own buttons this way, and ring menus take a key while held. The
+// owner is the frame, known by the address of its table, which is what
+// ClearOverrideBindings(owner) names it by.
+static int layOverride(lua_State* L, const std::string& command) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    seedBindingDefaults();
+    wowee::ui::KeybindingManager::getInstance().setOverride(
+        lua_topointer(L, 1), lua_toboolean(L, 2) != 0, luaL_checkstring(L, 3), command);
+    return 0;
+}
+static int lua_SetOverrideBinding(lua_State* L) {
+    return layOverride(L, luaL_optstring(L, 4, ""));
+}
+static int lua_SetOverrideBindingClick(lua_State* L) {
+    return layOverride(L, std::string("CLICK ") + luaL_checkstring(L, 4) + ":" +
+                              luaL_optstring(L, 5, "LeftButton"));
+}
+static int lua_SetOverrideBindingSpell(lua_State* L) {
+    return layOverride(L, std::string("SPELL ") + luaL_checkstring(L, 4));
+}
+static int lua_SetOverrideBindingMacro(lua_State* L) {
+    return layOverride(L, std::string("MACRO ") + luaL_checkstring(L, 4));
+}
+static int lua_SetOverrideBindingItem(lua_State* L) {
+    return layOverride(L, std::string("ITEM ") + luaL_checkstring(L, 4));
+}
+// SetBindingClick(key, button [, mouseButton]) - the player's own binding, kept.
+static int lua_SetBindingClick(lua_State* L) {
+    const std::string command = std::string("CLICK ") + luaL_checkstring(L, 2) + ":" +
+                                luaL_optstring(L, 3, "LeftButton");
+    lua_settop(L, 1);
+    lua_pushstring(L, command.c_str());
+    return lua_SetBinding(L);
+}
+static int lua_MouselookStop(lua_State* L) {
+    if (auto* svc = getLuaServices(L); svc && svc->stopMouselook) svc->stopMouselook();
+    return 0;
+}
+// The remaining questions an action button asks about what it holds.
+//
+// shortcut: GetSpellCount answers zero for every spell; a spell that eats
+// reagents should answer how many casts the bags allow, which matters once a
+// class that uses them wants the number on its button.
+static int lua_GetSpellCount(lua_State* L) { return luaReturnZero(L); }
+static int lua_IsAttackSpell(lua_State* L) {
+    constexpr uint32_t kAutoAttack = 6603;
+    lua_pushboolean(L, spellIdForCall(L, getGameHandler(L)) == kAutoAttack);
+    return 1;
+}
+static int lua_AnswerNo(lua_State* L) { lua_pushboolean(L, 0); return 1; }
+static int lua_ClearOverrideBindings(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    wowee::ui::KeybindingManager::getInstance().clearOverrides(lua_topointer(L, 1));
+    return 0;
+}
+
+// What the commands bindings.xml does not list do: "CLICK Button:LeftButton",
+// "SPELL name", "ITEM name" and "MACRO name". Answered through the tables the
+// listed ones live in, so every path that runs a binding runs these too.
+static const char* const kNamedCommandScripts =
+    "__WoweeBindingScripts = __WoweeBindingScripts or {}\n"
+    "__WoweeBindingRunOnUp = __WoweeBindingRunOnUp or {}\n"
+    "local function click(name, button, down)\n"
+    "    local f = _G[name]\n"
+    "    if type(f) ~= 'table' or not f.Click then return end\n"
+    "    if f.IsEnabled and not f:IsEnabled() then return end\n"
+    "    if f.SetButtonState then f:SetButtonState(down and 'PUSHED' or 'NORMAL') end\n"
+    "    local edge = down and 'Down' or 'Up'\n"
+    "    local asked = rawget(f, '__clicks')\n"
+    "    if asked and (asked['Any' .. edge] or asked[button .. edge]) or not asked and not down then\n"
+    "        f:Click(button, down)\n"
+    "    end\n"
+    "end\n"
+    "setmetatable(__WoweeBindingRunOnUp, {__index = function(_, command)\n"
+    "    return type(command) == 'string' and command:find('^CLICK ') and true or nil\n"
+    "end})\n"
+    "setmetatable(__WoweeBindingScripts, {__index = function(_, command)\n"
+    "    if type(command) ~= 'string' then return end\n"
+    "    local kind, what = command:match('^(%u+) (.+)$')\n"
+    "    if kind == 'CLICK' then\n"
+    "        local name, button = what:match('^(.-):(.+)$')\n"
+    "        name, button = name or what, button or 'LeftButton'\n"
+    "        return function(state) click(name, button, state == 'down') end\n"
+    "    end\n"
+    "    local run = kind == 'SPELL' and CastSpellByName or kind == 'ITEM' and UseItemByName\n"
+    "        or kind == 'MACRO' and RunMacro\n"
+    "    if run then return function(state) if state == 'down' then run(what) end end end\n"
+    "end})\n";
 
 // Frame methods: SetPoint, SetSize, SetWidth, SetHeight, GetWidth, GetHeight, GetCenter, SetAlpha, GetAlpha
 
 void registerActionLuaAPI(lua_State* L) {
     seedBindingDefaults();
+    // A new Lua state: the frames that owned the old overrides are gone.
+    wowee::ui::KeybindingManager::getInstance().clearAllOverrides();
+    if (luaL_dostring(L, kNamedCommandScripts) != 0) {
+        LOG_ERROR("Named binding commands failed to load: ", lua_tostring(L, -1));
+        lua_pop(L, 1);
+    }
     static const struct { const char* name; lua_CFunction func; } api[] = {
                 {"HasAction",           lua_HasAction},
                 // A macro's name, which only a macro has; ActionButton_Update
@@ -2097,6 +2187,15 @@ void registerActionLuaAPI(lua_State* L) {
                 {"LoadBindings",        lua_LoadBindings},
                 {"RunBinding",          lua_RunBinding},
                 {"SetOverrideBindingClick", lua_SetOverrideBindingClick},
+                {"SetBindingClick",         lua_SetBindingClick},
+                {"GetSpellCount",           lua_GetSpellCount},
+                {"IsAttackSpell",           lua_IsAttackSpell},
+                {"IsConsumableSpell",       lua_AnswerNo},
+                {"IsCurrentItem",           lua_AnswerNo},
+                {"UnitIsPVPSanctuary",      lua_AnswerNo},
+                {"GetMacroSpell",           lua_ReturnNothing2},
+                {"StopMusic",               lua_ReturnNothing2},
+                {"MouselookStop",           lua_MouselookStop},
                 {"SetOverrideBinding",      lua_SetOverrideBinding},
                 {"SetOverrideBindingSpell", lua_SetOverrideBindingSpell},
                 {"SetOverrideBindingMacro", lua_SetOverrideBindingMacro},
