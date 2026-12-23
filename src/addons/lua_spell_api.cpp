@@ -376,26 +376,27 @@ static int lua_UnitAura(lua_State* L, bool wantBuff) {
         }
         if (ownOnly && aura.casterGuid != gh->getPlayerGuid()) continue;
         if (!gh->isAuraShown(aura.spellId)) continue;
-        if (!wantedName.empty() && gh->getSpellName(aura.spellId) != wantedName) continue;
+        const std::string& name = gh->getSpellName(aura.spellId);
+        if (name.empty()) {
+            // An aura this client's Spell.dbc has no row for must not be
+            // returned as "Unknown", and returning nil mid-list would break
+            // `for i = 1, 40 do if not UnitBuff(u, i) then break end end`.
+            // Skip it so subsequent valid auras keep contiguous indices.
+            static std::set<uint32_t> saidNoName;
+            if (saidNoName.insert(aura.spellId).second) {
+                LOG_WARNING("Aura spell ", aura.spellId, " on ", uidStr,
+                            " has no Spell.dbc row, so it is skipped (",
+                            (aura.flags & 0x80) ? "debuff" : "buff",
+                            ", flags 0x", std::hex, static_cast<int>(aura.flags), std::dec,
+                            ", caster 0x", std::hex, aura.casterGuid, std::dec, ")");
+            }
+            continue;
+        }
+        if (!wantedName.empty() && name != wantedName) continue;
         found++;
         if (found == index) {
             // Return: name, rank, icon, count, debuffType, duration, expirationTime, ...spellId
-            std::string name = gh->getSpellName(aura.spellId);
-            if (name.empty()) {
-                // An aura this client's Spell.dbc has no row for draws as
-                // "Unknown" with no icon, and nothing said which one it was.
-                // A realm's own spells are the usual cause - a server can put
-                // any id on a unit, and only a patched client knows its name.
-                static std::set<uint32_t> saidNoName;
-                if (saidNoName.insert(aura.spellId).second) {
-                    LOG_WARNING("Aura spell ", aura.spellId, " on ", uidStr,
-                                " has no Spell.dbc row, so it shows as 'Unknown' with no "
-                                "icon (", (aura.flags & 0x80) ? "debuff" : "buff",
-                                ", flags 0x", std::hex, static_cast<int>(aura.flags), std::dec,
-                                ", caster 0x", std::hex, aura.casterGuid, std::dec, ")");
-                }
-            }
-            lua_pushstring(L, name.empty() ? "Unknown" : name.c_str()); // name
+            lua_pushstring(L, name.c_str()); // name
             lua_pushstring(L, "");           // rank
             std::string iconPath = gh->getSpellIconPath(aura.spellId);
             if (!iconPath.empty()) lua_pushstring(L, iconPath.c_str());
