@@ -134,7 +134,10 @@ void main() {
     if (push.kind == RAIN) {
         if (gl_VertexIndex > 2) { discardVertex(); return; }
         vec3 fall = normalize(velocity);
-        vec3 side = normalize(cross(toCam, fall));
+        vec3 side = cross(toCam, fall);
+        float sideLen = length(side);
+        if (sideLen < 1e-4) { discardVertex(); return; }
+        side /= sideLen;
         // A sliver: a tenth of a yard across at the drop, two yards of tail.
         if (gl_VertexIndex == 0)      { p -= side * 0.05; vUv = vec2(0.0, 1.0); }
         else if (gl_VertexIndex == 1) { p += side * 0.05; vUv = vec2(1.0, 1.0); }
