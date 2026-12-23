@@ -131,6 +131,8 @@ bool M2Renderer::instanceWithinNearSet(const M2Instance& inst, const glm::vec3& 
 }
 
 void M2Renderer::placeNewInstanceInNearSet(M2Instance& inst, size_t idx) {
+    nearSetGrid_.insert(static_cast<uint32_t>(idx),
+                        inst.position.x, inst.position.y, isNearSetExtra(inst));
     const bool keepAll = instances.size() < kNearSetWorthwhile || skyMode_ || forceNoCull_;
     if (keepAll || nearSetBaseDist_ <= 0.0f) {
         inst.inNearSet = true;
