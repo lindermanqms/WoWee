@@ -4760,10 +4760,17 @@ int lua_Frame_GetNumRegions(lua_State* L) {
 int lua_EnumerateFrames(lua_State* L) {
     auto* tree = wowee::addons::getWidgetTree(L);
     if (!tree) return 0;
+    uint32_t startId = 0;
+    if (lua_gettop(L) >= 1 && !lua_isnil(L, 1)) {
+        startId = widgetIdOf(L, 1);
+        // A non-nil argument without a widget id would otherwise restart from
+        // id 1 and trap callers iterating until nil in an infinite loop.
+        if (startId == 0) return 0;
+    }
     lua_getglobal(L, "__WoweeFramesByWid");
     if (!lua_istable(L, -1)) return 0;
     const int registry = lua_gettop(L);
-    for (uint32_t id = widgetIdOf(L, 1) + 1; id < tree->size(); ++id) {
+    for (uint32_t id = startId + 1; id < tree->size(); ++id) {
         lua_rawgeti(L, registry, static_cast<int>(id));
         if (lua_istable(L, -1)) return 1;
         lua_pop(L, 1);
