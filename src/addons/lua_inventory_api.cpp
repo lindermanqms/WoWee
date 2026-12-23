@@ -152,13 +152,13 @@ static int lua_GetInventoryAlertStatus(lua_State* L) {
 // runs one, but that is the case this branch exists to make work.
 //
 // The prices are the game's own fixed schedule for the seven buyable slots,
-// not a guess and not something the server quotes: ten silver, then a gold,
-// then ten, twenty-five, fifty, a hundred and two hundred and fifty. Past the
-// last one there is nothing left to sell, and zero is what the real client
-// answers there.
+// not a guess and not something the server quotes: BankBagSlotPrices.dbc sets
+// ten silver, then a gold, then ten gold, then twenty-five gold for slots 4-7.
+// Past the last one there is nothing left to sell, and zero is what the real
+// client answers there.
 static int lua_GetBankSlotCost(lua_State* L) {
     static constexpr uint32_t kSlotPrices[] = {
-        1'000, 10'000, 100'000, 250'000, 500'000, 1'000'000, 2'500'000,
+        1'000, 10'000, 100'000, 250'000, 250'000, 250'000, 250'000,
     };
     constexpr int kNumBuyable = static_cast<int>(std::size(kSlotPrices));
     const int owned = static_cast<int>(luaL_optnumber(L, 1, 0));
