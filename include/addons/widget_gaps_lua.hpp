@@ -250,10 +250,24 @@ remember(anim, 'SetMaxFramerate', 'GetMaxFramerate', 0)
 do
     local real = setmetatable
     function setmetatable(t, meta)
-        if type(t) == 'table' and rawget(t, 0) ~= nil then
+        if type(t) == 'table' and type(meta) == 'table' and rawget(t, 0) ~= nil then
             local original = rawget(t, 1)
             if type(original) == 'table' and rawget(original, 0) == rawget(t, 0) then
-                return real(t, {__index = original, __newindex = original})
+                local fallback = meta.__index
+                local wrapped = {}
+                for k, v in pairs(meta) do wrapped[k] = v end
+                wrapped.__index = function(self, key)
+                    local value
+                    if type(fallback) == 'table' then
+                        value = fallback[key]
+                    elseif type(fallback) == 'function' then
+                        value = fallback(self, key)
+                    end
+                    if value ~= nil then return value end
+                    return original[key]
+                end
+                if wrapped.__newindex == nil then wrapped.__newindex = original end
+                return real(t, wrapped)
             end
         end
         return real(t, meta)
