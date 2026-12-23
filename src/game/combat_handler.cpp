@@ -1511,7 +1511,7 @@ std::shared_ptr<Entity> CombatHandler::getFocus() const {
 void CombatHandler::setMouseoverGuid(uint64_t guid) {
     if (owner_.mouseoverGuidRef() != guid) {
         owner_.mouseoverGuidRef() = guid;
-        owner_.fireAddonEvent("UPDATE_MOUSEOVER_UNIT", {});
+        if (guid != 0) owner_.fireAddonEvent("UPDATE_MOUSEOVER_UNIT", {});
     }
 }
 
