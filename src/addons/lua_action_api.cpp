@@ -2551,9 +2551,9 @@ void registerActionLuaAPI(lua_State* L) {
             int index = static_cast<int>(luaL_checknumber(L, 1));
             if (!gh || !gh->hasPet() || index < 1 || index > game::GameHandler::PET_ACTION_BAR_SLOTS) return 0;
             uint32_t packed = gh->getPetActionSlot(index - 1);
-            if (!game::pet::isPetSpellAction(packed)) return 0;
-            uint32_t spellId = game::pet::petActionId(packed);
-            if (spellId != 0) gh->togglePetSpellAutocast(spellId);
+            // Commands and stances have nothing to cast on their own.
+            if (game::pet::isPetSpellAction(packed))
+                gh->togglePetSpellAutocast(game::pet::petActionId(packed));
             return 0;
         }},
                 {"PetDismiss", [](lua_State* L) -> int {
