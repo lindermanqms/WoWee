@@ -3943,6 +3943,9 @@ public:
         // at. 21 means a friendly unit, which is how heals and buffs are told
         // apart from damage that shares the same effect and school.
         uint32_t implicitTargetA = 0;
+        bool helpful = false;
+        bool harmful = false;
+        uint8_t totemSlot = 0;
         float durationSec = 0.0f;
         uint32_t spellVisualId = 0;
         // Spell.dbc Speed: how fast the missile flies, in yards a second.

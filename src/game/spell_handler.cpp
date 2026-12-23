@@ -3389,6 +3389,24 @@ void SpellHandler::loadSpellNameCache() const {
     const uint32_t aura2Field = spellL ? spellL->field("EffectApplyAuraName2") : 0xFFFFFFFF;
     const uint32_t implicitTargetAField =
         spellL ? spellL->field("EffectImplicitTargetA") : 0xFFFFFFFF;
+    const uint32_t summonPropertiesFields[3] = {
+        spellL ? spellL->field("EffectMiscValueB0") : 0xFFFFFFFF,
+        spellL ? spellL->field("EffectMiscValueB1") : 0xFFFFFFFF,
+        spellL ? spellL->field("EffectMiscValueB2") : 0xFFFFFFFF,
+    };
+    std::unordered_map<uint32_t, uint8_t> totemSlots;
+    if (summonPropertiesFields[0] < fieldCount) {
+        if (auto properties = am->loadDBC("SummonProperties.dbc");
+            properties && properties->isLoaded() && properties->getFieldCount() >= 5) {
+            for (uint32_t row = 0; row < properties->getRecordCount(); ++row) {
+                constexpr uint32_t kTotemTitle = 4;
+                const auto title = properties->getUInt32(row, 3);
+                const auto slot = properties->getUInt32(row, 4);
+                if (title == kTotemTitle && slot >= 1 && slot <= 4)
+                    totemSlots.emplace(properties->getUInt32(row, 0), static_cast<uint8_t>(slot));
+            }
+        }
+    }
     const uint32_t durIdxField = spellL ? spellL->field("DurationIndex") : 0xFFFFFFFF;
     const uint32_t rangeIdxField = spellL ? spellL->field("RangeIndex") : 0xFFFFFFFF;
     const uint32_t targetAuraStateField = spellL ? spellL->field("TargetAuraState") : 0xFFFFFFFF;
@@ -3447,19 +3465,34 @@ void SpellHandler::loadSpellNameCache() const {
             if (ebp0Field != 0xFFFFFFFF) entry.effectBasePoints[0] = static_cast<int32_t>(dbc->getUInt32(i, ebp0Field));
             if (ebp1Field != 0xFFFFFFFF) entry.effectBasePoints[1] = static_cast<int32_t>(dbc->getUInt32(i, ebp1Field));
             if (ebp2Field != 0xFFFFFFFF) entry.effectBasePoints[2] = static_cast<int32_t>(dbc->getUInt32(i, ebp2Field));
-            if (implicitTargetAField != 0xFFFFFFFF && implicitTargetAField < fieldCount) {
-                entry.implicitTargetA = dbc->getUInt32(i, implicitTargetAField);
+            std::array<uint32_t, 3> targetsA{}, targetsB{}, effects{};
+            if (implicitTargetAField != 0xFFFFFFFF && implicitTargetAField + 5 < fieldCount) {
+                for (size_t effect = 0; effect < targetsA.size(); ++effect) {
+                    targetsA[effect] = dbc->getUInt32(i, implicitTargetAField + effect);
+                    targetsB[effect] = dbc->getUInt32(i, implicitTargetAField + 3 + effect);
+                }
+                entry.implicitTargetA = targetsA.front();
             }
             const uint32_t effectFields[3] = {effect0Field, effect1Field, effect2Field};
             const uint32_t auraFields[3]   = {aura0Field, aura1Field, aura2Field};
             for (size_t effect = 0; effect < 3; ++effect) {
                 if (effectFields[effect] != 0xFFFFFFFF && effectFields[effect] < fieldCount) {
-                    entry.effectIds[effect] = dbc->getUInt32(i, effectFields[effect]);
+                    effects[effect] = entry.effectIds[effect] = dbc->getUInt32(i, effectFields[effect]);
+                }
+                constexpr uint32_t kSummonEffect = 28;
+                if (effects[effect] == kSummonEffect && summonPropertiesFields[effect] < fieldCount) {
+                    const auto properties = dbc->getUInt32(i, summonPropertiesFields[effect]);
+                    if (const auto slot = totemSlots.find(properties); slot != totemSlots.end())
+                        entry.totemSlot = slot->second;
                 }
                 if (auraFields[effect] != 0xFFFFFFFF && auraFields[effect] < fieldCount) {
                     entry.effectAuraIds[effect] = dbc->getUInt32(i, auraFields[effect]);
                 }
             }
+            const auto disposition = spellclass::spellDisposition(effects, targetsA, targetsB);
+            using spellclass::SpellDisposition;
+            entry.helpful = disposition == SpellDisposition::Helpful || disposition == SpellDisposition::Either;
+            entry.harmful = disposition == SpellDisposition::Harmful || disposition == SpellDisposition::Either;
             // Duration: read DurationIndex and resolve via SpellDuration.dbc later
             if (durIdxField != 0xFFFFFFFF)
                 entry.durationSec = static_cast<float>(dbc->getUInt32(i, durIdxField)); // store index temporarily

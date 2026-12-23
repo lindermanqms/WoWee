@@ -6,6 +6,7 @@
 // (a physical-school self-buff read as melee) and every Hunter shot past 8 yards.
 
 #include <cstdint>
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -106,6 +107,41 @@ inline bool requiresFriendlyTarget(uint32_t implicitTargetA) {
 /// sent with no target is a shot the server aims at the hunter who fired it.
 inline bool requiresHostileTarget(uint32_t implicitTargetA) {
     return implicitTargetA == kImplicitTargetEnemy;
+}
+
+enum class SpellDisposition { Neutral, Helpful, Harmful, Either };
+
+inline SpellDisposition spellDisposition(const std::array<uint32_t, 3>& effects,
+                                         const std::array<uint32_t, 3>& targetsA,
+                                         const std::array<uint32_t, 3>& targetsB) {
+    auto hostile = [](uint32_t target) {
+        return requiresHostileTarget(target) || target == 15 || target == 16 ||
+               target == 24 || target == 28 || target == 53 || target == 54;
+    };
+    auto friendly = [](uint32_t target) {
+        return requiresFriendlyTarget(target) || target == 5 || target == 20 ||
+               target == 30 || target == 31 || target == 56;
+    };
+    bool helpful = false;
+    bool harmful = false;
+    bool either = false;
+    for (size_t i = 0; i < effects.size(); ++i) {
+        const auto effect = effects[i];
+        if (!effect) continue;
+        const auto a = targetsA[i];
+        const auto b = targetsB[i];
+        either |= a == kImplicitTargetAny || b == kImplicitTargetAny;
+        harmful |= hostile(a) || hostile(b) || effect == 2 || effect == 9 ||
+                   effect == 17 || effect == 31 || effect == 58 ||
+                   effect == 78 || effect == 121;
+        helpful |= friendly(a) || friendly(b) ||
+                   (effect == 6 && a == kImplicitTargetCaster) ||
+                   effect == 10 || effect == 67 || effect == 136;
+    }
+    if (either) return SpellDisposition::Either;
+    // A hostile spell can also apply an aura to its caster.
+    if (harmful) return SpellDisposition::Harmful;
+    return helpful ? SpellDisposition::Helpful : SpellDisposition::Neutral;
 }
 
 /// Legacy client IDs for the three repeating ranged weapon attacks.
