@@ -801,13 +801,53 @@ static int lua_UnitCreatureFamily(lua_State* L) {
     uint32_t family = gh->getCreatureFamily(unit->getEntry());
     if (family == 0) { return luaReturnNil(L); }
     static constexpr const char* kFamilies[] = {
-        "", "Wolf", "Cat", "Spider", "Bear", "Boar", "Crocolisk", "Carrion Bird",
-        "Crab", "Gorilla", "Raptor", "", "Tallstrider", "", "", "Felhunter",
-        "Voidwalker", "Succubus", "", "Doomguard", "Scorpid", "Turtle", "",
-        "Imp", "Bat", "Hyena", "Bird of Prey", "Wind Serpent", "", "Dragonhawk",
-        "Ravager", "Warp Stalker", "Sporebat", "Nether Ray", "Serpent", "Moth",
-        "Chimaera", "Devilsaur", "Ghoul", "Silithid", "Worm", "Rhino", "Wasp",
-        "Core Hound", "Spirit Beast"
+        "",               // 0
+        "Wolf",           // 1
+        "Cat",            // 2
+        "Spider",         // 3
+        "Bear",           // 4
+        "Boar",           // 5
+        "Crocolisk",      // 6
+        "Carrion Bird",   // 7
+        "Crab",           // 8
+        "Gorilla",        // 9
+        "",               // 10
+        "Raptor",         // 11
+        "Tallstrider",    // 12
+        "",               // 13
+        "",               // 14
+        "Felhunter",      // 15
+        "Voidwalker",     // 16
+        "Succubus",       // 17
+        "",               // 18
+        "Doomguard",      // 19
+        "Scorpid",        // 20
+        "Turtle",         // 21
+        "",               // 22
+        "Imp",            // 23
+        "Bat",            // 24
+        "Hyena",          // 25
+        "Bird of Prey",   // 26
+        "Wind Serpent",   // 27
+        "Remote Control", // 28
+        "Felguard",       // 29
+        "Dragonhawk",     // 30
+        "Ravager",        // 31
+        "Warp Stalker",   // 32
+        "Sporebat",       // 33
+        "Nether Ray",     // 34
+        "Serpent",        // 35
+        "",               // 36
+        "Moth",           // 37
+        "Chimaera",       // 38
+        "Devilsaur",      // 39
+        "Ghoul",          // 40
+        "Silithid",       // 41
+        "Worm",           // 42
+        "Rhino",          // 43
+        "Wasp",           // 44
+        "Core Hound",     // 45
+        "Spirit Beast",   // 46
     };
     lua_pushstring(L, (family < sizeof(kFamilies)/sizeof(kFamilies[0]) && kFamilies[family][0])
         ? kFamilies[family] : "Beast");
