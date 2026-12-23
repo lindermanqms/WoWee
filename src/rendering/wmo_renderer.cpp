@@ -336,6 +336,10 @@ void WMORenderer::shutdown() {
             destroyGroupGPU(group);
         }
     }
+    for (auto& [id, model] : loadingModels_) {
+        for (auto& group : model.groups) destroyGroupGPU(group);
+    }
+    loadingModels_.clear();
 
     // Free cached textures
     for (auto& [path, entry] : textureCache) {
@@ -478,6 +482,17 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
     core::Logger::getInstance().debug("  WMO bounds: min=(", model.boundingBoxMin.x, ", ", model.boundingBoxMin.y, ", ", model.boundingBoxMin.z,
                                       ") max=(", model.boundingBoxMax.x, ", ", model.boundingBoxMax.y, ", ", model.boundingBoxMax.z, ")");
 
+    // One clock for the whole call. Textures, groups and batches each measured
+    // from their own start, so a call could spend the budget once per part.
+    // It only stops a call that has done something, so however small the budget
+    // the model always gets nearer to finished.
+    const auto callStart = std::chrono::steady_clock::now();
+    bool worked = false;
+    const auto overBudget = [&] {
+        return worked && budgetMs > 0.0f && std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - callStart).count() >= budgetMs;
+    };
+
     // Batch all GPU uploads (textures, VBs, IBs) into a single command buffer
     // submission with one fence wait, instead of one per upload.
     vkCtx_->beginUploadBatch();
@@ -489,17 +504,13 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
     // Load textures for this model
     core::Logger::getInstance().debug("  WMO has ", model.textures.size(), " texture paths, ", model.materials.size(), " materials");
     if (assetManager && !model.textures.empty()) {
-        const auto texStart = std::chrono::steady_clock::now();
         for (size_t i = modelData.nextTextureIndex; i < model.textures.size(); i++) {
-            if (budgetMs > 0.0f && i > modelData.nextTextureIndex) {
-                const float spent = std::chrono::duration<float, std::milli>(
-                    std::chrono::steady_clock::now() - texStart).count();
-                if (spent >= budgetMs) {
-                    modelData.nextTextureIndex = i;
-                    vkCtx_->endUploadBatch();
-                    return ModelLoadResult::InProgress;  // resume at this texture
-                }
+            if (overBudget()) {
+                modelData.nextTextureIndex = i;
+                vkCtx_->endUploadBatch();
+                return ModelLoadResult::InProgress;  // resume at this texture
             }
+            worked = true;
             const auto& texPath = model.textures[i];
             core::Logger::getInstance().debug("    Loading texture ", i, ": ", texPath);
             VkTexture* tex = loadTexture(texPath);
@@ -589,22 +600,18 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
     // Create GPU resources for each group, a bounded number per call. A model
     // with hundreds of groups would otherwise upload them all in one step: the
     // worst measured was 286 groups at 131ms, against an 8ms budget.
-    const auto groupStart = std::chrono::steady_clock::now();
     for (size_t gi = modelData.nextGroupIndex; gi < model.groups.size(); gi++) {
-        if (budgetMs > 0.0f) {
-            const float spent = std::chrono::duration<float, std::milli>(
-                std::chrono::steady_clock::now() - groupStart).count();
-            if (spent >= budgetMs && gi + 1 < model.groups.size()) {
-                // Resume AT this group, not after it. Marking it done before
-                // deciding whether to stop dropped one group on the floor at
-                // every budget break, and a dropped group is a missing piece of
-                // the building - the interior floors past a doorway in
-                // Stormwind, on a model big enough to break several times.
-                modelData.nextGroupIndex = gi;
-                vkCtx_->endUploadBatch();
-                return ModelLoadResult::InProgress;
-            }
+        if (overBudget()) {
+            // Resume AT this group, not after it. Marking it done before
+            // deciding whether to stop dropped one group on the floor at
+            // every budget break, and a dropped group is a missing piece of
+            // the building - the interior floors past a doorway in
+            // Stormwind, on a model big enough to break several times.
+            modelData.nextGroupIndex = gi;
+            vkCtx_->endUploadBatch();
+            return ModelLoadResult::InProgress;
         }
+        worked = true;
         modelData.nextGroupIndex = gi + 1;
         const auto& wmoGroup = model.groups[gi];
         // Skip empty groups
@@ -657,8 +664,20 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
     }
 
     // Build pre-merged batches for each group (texture-sorted for efficient rendering)
-    size_t mergeGroupIndex = 0;
-    for (auto& groupRes : modelData.groups) {
+    // The cache entry behind each texture, found once: walking the whole cache
+    // for every batch was most of what a city's last step cost.
+    std::unordered_map<const VkTexture*, const TextureCacheEntry*> entryOf;
+    entryOf.reserve(textureCache.size());
+    for (const auto& [path, entry] : textureCache) entryOf.emplace(entry.texture.get(), &entry);
+
+    for (; modelData.nextMergeIndex < modelData.groups.size(); ++modelData.nextMergeIndex) {
+        if (overBudget()) {
+            vkCtx_->endUploadBatch();
+            return ModelLoadResult::InProgress;  // resume at this group
+        }
+        worked = true;
+        const size_t mergeGroupIndex = modelData.nextMergeIndex;
+        auto& groupRes = modelData.groups[mergeGroupIndex];
         // The group this one was uploaded from, for the vertices a batch draws.
         // Only used to measure cloth; a mismatch leaves banners still rather
         // than swaying the wrong triangles.
@@ -667,7 +686,6 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
             model.groups[mergeGroupIndex].batches.size() == groupRes.batches.size()) {
             srcGroup = &model.groups[mergeGroupIndex];
         }
-        ++mergeGroupIndex;
         // Use pointer value as key for batching
         struct BatchKey {
             uintptr_t texPtr;
@@ -813,12 +831,9 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
                 mb.clothCentreY = clothCy;
                 // Look up normal/height map from texture cache
                 if (hasTexture && tex != whiteTexture_.get()) {
-                    for (const auto& [cacheKey, cacheEntry] : textureCache) {
-                        if (cacheEntry.texture.get() == tex) {
-                            mb.normalHeightMap = cacheEntry.normalHeightMap.get();
-                            mb.heightMapVariance = cacheEntry.heightMapVariance;
-                            break;
-                        }
+                    if (const auto found = entryOf.find(tex); found != entryOf.end()) {
+                        mb.normalHeightMap = found->second->normalHeightMap.get();
+                        mb.heightMapVariance = found->second->heightMapVariance;
                     }
                 }
             }
@@ -955,6 +970,7 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
     }
 
     vkCtx_->endUploadBatch();
+    if (overBudget()) return ModelLoadResult::InProgress;  // the rest next call
 
     // Copy portal data for visibility culling
     modelData.portalVertices = model.portalVertices;
@@ -1387,6 +1403,10 @@ void WMORenderer::clearAll() {
                 destroyGroupGPU(group);
             }
         }
+        // And for those part-way in, which name textures and sets freed below.
+        for (auto& [id, model] : loadingModels_) {
+            for (auto& group : model.groups) destroyGroupGPU(group);
+        }
 
         // Free cached textures
         for (auto& [path, entry] : textureCache) {
@@ -1401,6 +1421,7 @@ void WMORenderer::clearAll() {
     }
 
     loadedModels.clear();
+    loadingModels_.clear();
     textureCache.clear();
     textureCacheBytes_ = 0;
     textureCacheCounter_ = 0;
@@ -1616,7 +1637,9 @@ void WMORenderer::prepareRender() {
     if (materialSettingsDirty_) {
         materialSettingsDirty_ = false;
         int maxSamples = pomSamplesFor(pomQuality_);
-        for (auto& [modelId, model] : loadedModels) {
+        // Those part-way in as well: they are never written again once loaded.
+        for (auto* models : {&loadedModels, &loadingModels_})
+        for (auto& [modelId, model] : *models) {
             for (auto& group : model.groups) {
                 for (auto& mb : group.mergedBatches) {
                     if (!mb.materialUBO) continue;

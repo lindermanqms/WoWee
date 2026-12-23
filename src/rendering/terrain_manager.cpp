@@ -20,6 +20,7 @@
 #include "pipeline/wowee_collision.hpp"
 #include "core/memory_monitor.hpp"
 #include "core/profiler.hpp"
+#include "core/thread_pool.hpp"
 #include "pipeline/asset_manager.hpp"
 #include "pipeline/adt_loader.hpp"
 #include "pipeline/m2_loader.hpp"
@@ -226,17 +227,17 @@ void TerrainManager::update(const Camera& camera, float deltaTime) {
         }
     }
 
-    // Always process ready tiles each frame (GPU uploads from background thread)
-    // Time-budgeted internally to prevent frame spikes.
+    // Always process ready tiles each frame (GPU uploads from background thread),
+    // then drain pending unloads with what is left of the same budget. Each does
+    // at least one step, so neither queue can stop.
+    const float budgetMs = streamBudget_.next(deltaTime, taxiStreamingMode_);
     const auto tReconcile = clock::now();
     reconcileMs = elapsedMs(tStart, tReconcile);
-    processReadyTiles();
+    processReadyTiles(StreamBudget::loadShare(budgetMs, !pendingUnloadQueue_.empty()));
     readyMs = elapsedMs(tReconcile, clock::now());
 
-    // Always drain a bounded batch of pending unloads each frame - same
-    // frame-spike rationale as processReadyTiles() above.
     const auto tUnloadStart = clock::now();
-    processPendingUnloads();
+    processPendingUnloads(budgetMs - readyMs);
     unloadMs = elapsedMs(tUnloadStart, clock::now());
 
     timeSinceLastUpdate += deltaTime;
@@ -956,7 +957,12 @@ void TerrainManager::logMissingAdtOnce(const std::string& adtPath) {
     }
 }
 
-bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
+bool TerrainManager::advanceFinalization(FinalizingTile& ft, float budgetMs) {
+    const auto stepStart = std::chrono::steady_clock::now();
+    const auto outOfTime = [&] {
+        return budgetMs > 0.0f && std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - stepStart).count() >= budgetMs;
+    };
     auto& pending = ft.pending;
     int x = pending->coord.x;
     int y = pending->coord.y;
@@ -975,18 +981,16 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             return true;
         }
 
-        // Upload pre-loaded textures (once)
+        // Upload pre-loaded textures, as many a call as there is time for
         if (!ft.terrainPreloaded) {
             LOG_DEBUG("Finalizing tile [", x, ",", y, "] (incremental)");
-            if (!pending->preloadedTextures.empty()) {
-                terrainRenderer->uploadPreloadedTextures(pending->preloadedTextures);
-            }
-            ft.terrainPreloaded = true;
+            ft.terrainPreloaded = terrainRenderer->uploadPreloadedTextures(
+                pending->preloadedTextures, ft.terrainTextureNext, budgetMs);
             // Yield after preload to give time budget a chance to interrupt
             return false;
         }
 
-        // Upload terrain chunks incrementally (16 per call to spread across frames)
+        // Upload terrain chunks incrementally (4 per call to spread across frames)
         if (!ft.terrainMeshDone) {
             if (pending->mesh.validChunkCount == 0) {
                 LOG_ERROR("Failed to upload terrain to GPU for tile [", x, ",", y, "]");
@@ -1000,11 +1004,9 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             }
             bool allDone = terrainRenderer->loadTerrainIncremental(
                 pending->mesh, pending->terrain.textures, x, y,
-                ft.terrainChunkNext, 16);
-            if (!allDone) {
-                return false; // More chunks remain - yield to time budget
-            }
-            ft.terrainMeshDone = true;
+                ft.terrainChunkNext, 4);
+            ft.terrainMeshDone = allDone;
+            return false;  // more chunks, or the water - yield to time budget
         }
 
         // Load water after all terrain chunks are uploaded
@@ -1045,7 +1047,8 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             }
             const size_t kModelsPerStep = workersIdle ? 6 : 4;
             size_t uploaded = 0;
-            while (ft.m2ModelIndex < pending->m2Models.size() && uploaded < kModelsPerStep) {
+            while (ft.m2ModelIndex < pending->m2Models.size() && uploaded < kModelsPerStep &&
+                   (uploaded == 0 || !outOfTime())) {
                 auto& m2Ready = pending->m2Models[ft.m2ModelIndex];
                 if (m2Renderer->loadModel(m2Ready.model, m2Ready.modelId)) {
                     ft.uploadedM2ModelIds.insert(m2Ready.modelId);
@@ -1080,14 +1083,9 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             // present. Bound by time instead, which holds regardless of how
             // heavy each one turns out to be.
             constexpr size_t kInstancesPerStep = 32;
-            constexpr float kInstanceBudgetMs = 4.0f;
-            const auto instanceStart = std::chrono::steady_clock::now();
             size_t created = 0;
             while (ft.m2InstanceIndex < pending->m2Placements.size() && created < kInstancesPerStep) {
-                if (created > 0 && std::chrono::duration<float, std::milli>(
-                        std::chrono::steady_clock::now() - instanceStart).count() >= kInstanceBudgetMs) {
-                    break;
-                }
+                if (created > 0 && outOfTime()) break;
                 const auto& p = pending->m2Placements[ft.m2InstanceIndex++];
                 if (p.uniqueId != 0 && placedDoodadIds.count(p.uniqueId)) {
                     continue;
@@ -1132,7 +1130,6 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             // steps: a 286-group WMO took 131ms to upload in one go, against
             // this phase's 8ms budget. Uploading two per step when the workers
             // were idle only doubled that worst case.
-            constexpr float kWmoGroupBudgetMs = 3.0f;
             while (ft.wmoModelIndex < pending->wmoModels.size()) {
                 auto& wmoReady = pending->wmoModels[ft.wmoModelIndex];
                 if (wmoReady.uniqueId != 0 && placedWmoIds.count(wmoReady.uniqueId)) {
@@ -1140,7 +1137,7 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
                     continue;
                 }
                 const auto result = wmoRenderer->loadModelIncremental(
-                    wmoReady.model, wmoReady.modelId, kWmoGroupBudgetMs);
+                    wmoReady.model, wmoReady.modelId, budgetMs);
                 if (result == WMORenderer::ModelLoadResult::InProgress) {
                     break;  // same model resumes on the next call
                 }
@@ -1165,7 +1162,8 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             constexpr size_t kLiquidGroupsPerStep = 4;
             size_t created = 0;
             size_t liquidGroupsLoaded = 0;
-            while (ft.wmoInstanceIndex < pending->wmoModels.size() && created < kWmoInstancesPerStep) {
+            while (ft.wmoInstanceIndex < pending->wmoModels.size() && created < kWmoInstancesPerStep &&
+                   (created == 0 || !outOfTime())) {
                 auto& wmoReady = pending->wmoModels[ft.wmoInstanceIndex];
                 // Skip duplicates and unloaded models
                 if (wmoReady.uniqueId != 0 && placedWmoIds.count(wmoReady.uniqueId)) {
@@ -1238,7 +1236,8 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             m2Renderer->setPredecodedBLPCache(&pending->preloadedM2Textures);
             constexpr size_t kDoodadsPerStep = 4;
             size_t uploaded = 0;
-            while (ft.wmoDoodadIndex < pending->wmoDoodads.size() && uploaded < kDoodadsPerStep) {
+            while (ft.wmoDoodadIndex < pending->wmoDoodads.size() && uploaded < kDoodadsPerStep &&
+                   (uploaded == 0 || !outOfTime())) {
                 auto& doodad = pending->wmoDoodads[ft.wmoDoodadIndex];
                 if (!m2Renderer->loadModel(doodad.model, doodad.modelId)) {
                     ft.wmoDoodadIndex++;
@@ -1432,7 +1431,7 @@ void TerrainManager::workerLoop() {
     LOG_INFO("Terrain worker thread stopped");
 }
 
-void TerrainManager::processReadyTiles() {
+void TerrainManager::processReadyTiles(float budgetMs) {
     ZoneScopedN("TerrainManager::processReadyTiles");
     // Move newly ready tiles into the finalizing deque.
     // Keep them in pendingTiles so streamTiles() won't re-enqueue them.
@@ -1461,21 +1460,17 @@ void TerrainManager::processReadyTiles() {
     // a fence, but DON'T wait.  The fence is polled on subsequent frames.
     // This eliminates the main-thread stall from vkWaitForFences entirely.
     //
-    // Time-budgeted: yield after 3ms to prevent main-loop stalls. Each
+    // Time-budgeted: yield after budgetMs to prevent main-loop stalls. Each
     // advanceFinalization step is designed to be small, but texture uploads
     // and M2 model loads can occasionally spike. The budget ensures we
     // spread heavy tiles across multiple frames instead of blocking.
     const auto budgetStart = std::chrono::steady_clock::now();
-    // Half of what is left of a 60 FPS frame, not all of it, while on foot.
-    const float budgetMs = taxiStreamingMode_ ? 16.0f : 3.0f;
 
     if (vkCtx) vkCtx->beginUploadBatch();
 
-    // The budget is checked between steps, so it bounds how many run - not how
-    // long one takes. Most phases handle a single model per call, but TERRAIN
-    // uploads a whole tile's chunks and textures, and the INSTANCES phases build
-    // every instance at once, so one step can overrun the whole budget on its
-    // own. Name the phase when it does, rather than leaving one opaque number.
+    // Each step is given what is left and stops where it can, but one model or
+    // one texture is not divided and can overrun the budget on its own. Name
+    // the phase when it does, rather than leaving one opaque number.
     auto phaseName = [](FinalizationPhase p) {
         switch (p) {
             case FinalizationPhase::TERRAIN:       return "TERRAIN";
@@ -1495,7 +1490,10 @@ void TerrainManager::processReadyTiles() {
         auto& ft = finalizingTiles_.front();
         const auto phaseBefore = ft.phase;
         const auto stepStart = std::chrono::steady_clock::now();
-        bool done = advanceFinalization(ft);
+        // Never quite nothing, which would mean no limit.
+        const float leftMs = std::max(0.01f, budgetMs - std::chrono::duration<float, std::milli>(
+            stepStart - budgetStart).count());
+        bool done = advanceFinalization(ft, leftMs);
         const float stepMs = std::chrono::duration<float, std::milli>(
             std::chrono::steady_clock::now() - stepStart).count();
         // Reported the first time a phase overruns, and after that only when
@@ -1504,7 +1502,7 @@ void TerrainManager::processReadyTiles() {
         // long as the player keeps walking - seventeen lines in a minute here,
         // saying the same thing about the same phase. What is worth a line is
         // a new worst case.
-        if (stepMs > budgetMs) {
+        if (stepMs > std::max(budgetMs, StreamBudget::kOnFootMs)) {
             static std::unordered_map<int, float> worstByPhase;
             const int phaseKey = static_cast<int>(phaseBefore);
             auto it = worstByPhase.find(phaseKey);
@@ -1528,19 +1526,16 @@ void TerrainManager::processReadyTiles() {
     if (vkCtx) vkCtx->endUploadBatch();  // Async - submits but doesn't wait
 }
 
-void TerrainManager::processPendingUnloads() {
+void TerrainManager::processPendingUnloads(float budgetMs) {
     ZoneScopedN("TerrainManager::processPendingUnloads");
     if (pendingUnloadQueue_.empty()) return;
 
     // Time-budgeted rather than count-capped (see pendingUnloadQueue_'s comment) so
     // throughput scales with whatever time is actually available this frame instead
     // of a fixed tile count that can't keep pace when frame rate drops or the queue
-    // is unusually large (e.g. after a long, fast taxi flight). Taxi mode gets a
-    // larger budget, matching processReadyTiles()'s existing taxi-aware budget.
+    // is unusually large (e.g. after a long, fast taxi flight). What loading left
+    // of the frame's budget, which may be nothing: one step runs regardless.
     const auto budgetStart = std::chrono::steady_clock::now();
-    // Small while few wait, or crossing into a tile was a 20 ms frame for each
-    // one left behind; the full budget once they pile up.
-    const float budgetMs = taxiStreamingMode_ ? 16.0f : (pendingUnloadQueue_.size() > 12 ? 8.0f : 2.0f);
     const auto spentMs = [&] {
         return std::chrono::duration<float, std::milli>(
             std::chrono::steady_clock::now() - budgetStart).count();
@@ -1548,8 +1543,7 @@ void TerrainManager::processPendingUnloads() {
 
     size_t unloaded = 0;
     while (!pendingUnloadQueue_.empty()) {
-        TileCoord coord = pendingUnloadQueue_.front();
-        pendingUnloadQueue_.pop_front();
+        const TileCoord coord = pendingUnloadQueue_.front();
 
         // Skip stale entries: the player may have reversed course since this
         // tile was queued, bringing it back within range. Unloading it now
@@ -1559,26 +1553,21 @@ void TerrainManager::processPendingUnloads() {
         const bool backInRange = dx*dx + dy*dy <= unloadRadius*unloadRadius;
         const auto loaded = loadedTiles.find(coord);
         const bool begun = loaded != loadedTiles.end() && loaded->second->unloadBegun;
-        if (backInRange && !begun) continue;
-
-        // Its doodads a handful at a time, thousands of them being what a tile
-        // costs. One that has lost some goes all the way, whoever comes back.
-        if (m2Renderer && loaded != loadedTiles.end()) {
-            constexpr size_t kSlice = 32;
-            auto& ids = loaded->second->m2InstanceIds;
-            while (!ids.empty() && spentMs() < budgetMs) {
-                loaded->second->unloadBegun = true;
-                const size_t keep = ids.size() - std::min(kSlice, ids.size());
-                m2Renderer->removeInstances({ids.begin() + static_cast<std::ptrdiff_t>(keep), ids.end()});
-                ids.resize(keep);
-            }
-            if (!ids.empty()) {
-                pendingUnloadQueue_.push_front(coord);
-                break;
-            }
+        if (backInRange && !begun) {
+            pendingUnloadQueue_.pop_front();
+            continue;
         }
 
-        unloadTile(coord.x, coord.y);
+        // A piece at a time. One that has lost some goes all the way, whoever
+        // comes back.
+        if (loaded != loadedTiles.end()) {
+            bool gone = unloadTileStep(coord);
+            while (!gone && spentMs() < budgetMs) gone = unloadTileStep(coord);
+            if (!gone) break;  // still at the front for the next frame
+        } else {
+            unloadTile(coord.x, coord.y);
+        }
+        pendingUnloadQueue_.pop_front();
         unloaded++;
         // Streaming only looks again on crossing a border: ask it to now.
         if (backInRange) lastStreamTile = {.x = -1, .y = -1};
@@ -1612,7 +1601,7 @@ void TerrainManager::processOneReadyTile() {
         if (vkCtx) vkCtx->beginUploadBatch();
 
         auto& ft = finalizingTiles_.front();
-        while (!advanceFinalization(ft)) {}
+        while (!advanceFinalization(ft, 0.0f)) {}
         finalizingTiles_.pop_front();
 
         if (vkCtx) vkCtx->endUploadBatchSync();  // Sync - load screen needs data ready
@@ -1641,14 +1630,10 @@ void TerrainManager::unloadTile(int x, int y) {
     // Water may have already been loaded in TERRAIN phase, so clean it up.
     for (auto fit = finalizingTiles_.begin(); fit != finalizingTiles_.end(); ++fit) {
         if (fit->pending && fit->pending->coord == coord) {
-            // If terrain chunks were already uploaded, free their descriptor sets
-            if (fit->terrainMeshDone && terrainRenderer) {
-                terrainRenderer->removeTile(x, y);
-            }
-            // If past TERRAIN phase, water was already loaded - remove it
-            if (fit->phase != FinalizationPhase::TERRAIN && waterRenderer) {
-                waterRenderer->removeTile(x, y);
-            }
+            // However far it got: chunks go up a few at a time, and those of a
+            // tile dropped half-way were left standing.
+            if (terrainRenderer) terrainRenderer->removeTile(x, y);
+            if (waterRenderer) waterRenderer->removeTile(x, y);
             // Clean up any M2/WMO instances that were already created
             if (m2Renderer && !fit->m2InstanceIds.empty()) {
                 m2Renderer->removeInstances(fit->m2InstanceIds);
@@ -1670,54 +1655,57 @@ void TerrainManager::unloadTile(int x, int y) {
         }
     }
 
-    auto it = loadedTiles.find(coord);
-    if (it == loadedTiles.end()) {
-        return;
+    while (!unloadTileStep(coord)) {}
+}
+
+bool TerrainManager::unloadTileStep(const TileCoord& coord) {
+    const auto it = loadedTiles.find(coord);
+    if (it == loadedTiles.end()) return true;
+    TerrainTile& tile = *it->second;
+
+    if (!tile.unloadBegun) {
+        LOG_INFO("Unloading terrain tile [", coord.x, ",", coord.y, "]");
+        tile.unloadBegun = true;
     }
 
-    LOG_INFO("Unloading terrain tile [", x, ",", y, "]");
-
-    const auto& tile = it->second;
-
-    // Remove doodad unique IDs from dedup set
-    for (uint32_t uid : tile->doodadUniqueIds) {
-        placedDoodadIds.erase(uid);
-    }
-    for (uint32_t uid : tile->wmoUniqueIds) {
-        placedWmoIds.erase(uid);
-        std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
-        preparedWmoUniqueIds_.erase(uid);
-    }
-
-    // Remove M2 doodad instances
-    if (m2Renderer) {
-        m2Renderer->removeInstances(tile->m2InstanceIds);
-        LOG_DEBUG("  Removed ", tile->m2InstanceIds.size(), " M2 instances");
-    }
-
-    // Remove WMO instances and their liquids
-    if (wmoRenderer) {
-        for (uint32_t id : tile->wmoInstanceIds) {
-            // Remove WMO liquids associated with this instance
-            if (waterRenderer) {
-                waterRenderer->removeWMO(id);
-            }
+    // Doodads, a handful of the thousands
+    if (auto& ids = tile.m2InstanceIds; !ids.empty()) {
+        constexpr size_t kSlice = 32;
+        const size_t keep = ids.size() - std::min(kSlice, ids.size());
+        if (m2Renderer) {
+            m2Renderer->removeInstances({ids.begin() + static_cast<std::ptrdiff_t>(keep), ids.end()});
         }
-        wmoRenderer->removeInstances(tile->wmoInstanceIds);
-        LOG_DEBUG("  Removed ", tile->wmoInstanceIds.size(), " WMO instances");
+        ids.resize(keep);
+        return false;
     }
 
-    // Remove terrain chunks for this tile
-    if (terrainRenderer) {
-        terrainRenderer->removeTile(x, y);
+    // Buildings and the liquids in them. Their dedup ids go in the same step,
+    // or a neighbour arriving in between would take them for still standing.
+    if (!tile.wmoInstanceIds.empty()) {
+        for (uint32_t uid : tile.wmoUniqueIds) {
+            placedWmoIds.erase(uid);
+            std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
+            preparedWmoUniqueIds_.erase(uid);
+        }
+        if (wmoRenderer) {
+            if (waterRenderer) {
+                for (uint32_t id : tile.wmoInstanceIds) waterRenderer->removeWMO(id);
+            }
+            wmoRenderer->removeInstances(tile.wmoInstanceIds);
+        }
+        tile.wmoInstanceIds.clear();
+        return false;
     }
 
-    // Remove water surfaces for this tile
-    if (waterRenderer) {
-        waterRenderer->removeTile(x, y);
-    }
+    for (uint32_t uid : tile.doodadUniqueIds) placedDoodadIds.erase(uid);
+    if (terrainRenderer) terrainRenderer->removeTile(coord.x, coord.y);
+    if (waterRenderer) waterRenderer->removeTile(coord.x, coord.y);
 
+    // Hundreds of vectors to free, and no one left to read them.
+    core::ThreadPool::ioWorkers().submit(
+        [dead = std::move(it->second)]() mutable { dead.reset(); });
     loadedTiles.erase(it);
+    return true;
 }
 
 void TerrainManager::stopWorkers() {

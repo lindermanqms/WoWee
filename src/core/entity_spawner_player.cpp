@@ -75,14 +75,120 @@ uint16_t selectHairScalpGeoset(const std::unordered_map<uint32_t, uint16_t>& hai
     }
     return 1;
 }
+
+/// A race and sex's base model, or null, with the reason logged.
+std::shared_ptr<pipeline::M2Model> loadPlayerBaseModel(pipeline::AssetManager& assets,
+                                                       uint8_t raceId, uint8_t genderId) {
+    const std::string m2Path = game::getPlayerModelPath(
+        static_cast<game::Race>(raceId),
+        genderId == 1 ? game::Gender::FEMALE : game::Gender::MALE);
+    if (m2Path.empty()) {
+        LOG_WARNING("loadPlayerBaseModel: unknown race=", static_cast<int>(raceId),
+                    " gender=", static_cast<int>(genderId));
+        return nullptr;
+    }
+
+    auto m2Data = assets.readFile(m2Path);
+    if (m2Data.empty()) {
+        LOG_WARNING("loadPlayerBaseModel: failed to read M2: ", m2Path);
+        return nullptr;
+    }
+
+    auto model = std::make_shared<pipeline::M2Model>(pipeline::M2Loader::load(m2Data));
+    if (model->vertices.empty()) {
+        LOG_WARNING("loadPlayerBaseModel: failed to parse M2: ", m2Path);
+        return nullptr;
+    }
+
+    // Skin file (only for WotLK M2s - vanilla has embedded skin)
+    auto skinData = assets.readFile(pipeline::skinPathForM2(m2Path));
+    if (!skinData.empty() && model->version >= 264) {
+        pipeline::M2Loader::loadSkin(skinData, *model);
+    }
+
+    // After skin loading, full model must be valid (vertices + indices)
+    if (!model->isValid()) {
+        LOG_WARNING("loadPlayerBaseModel: failed to load skin for M2: ", m2Path);
+        return nullptr;
+    }
+
+    // Only the three animations a standing player needs. Loading every
+    // external sequence of a character model stalls the frame.
+    pipeline::loadExternalAnimations(
+        assets, m2Path, m2Data, *model,
+        {rendering::anim::STAND, rendering::anim::WALK, rendering::anim::RUN});
+    return model;
+}
 } // namespace
+
+EntitySpawner::PreparedPlayerBody EntitySpawner::preparePlayerBody(
+    pipeline::AssetManager& assets, uint8_t raceId, uint8_t genderId,
+    uint32_t appearanceBytes, bool withModel) {
+    PreparedPlayerBody body;
+    std::vector<std::string> paths;
+    if (withModel) {
+        body.model = loadPlayerBaseModel(assets, raceId, genderId);
+        if (body.model) {
+            for (const auto& tex : body.model->textures) {
+                if (tex.type == 0) paths.push_back(tex.filename);
+            }
+        }
+    }
+
+    const std::string defaultSkin = defaultBodySkinPath(raceId, genderId);
+    if (auto charSectionsDbc = assets.loadDBC("CharSections.dbc");
+        charSectionsDbc && charSectionsDbc->isLoaded()) {
+        const auto* csL = pipeline::getActiveDBCLayout()
+            ? pipeline::getActiveDBCLayout()->getLayout("CharSections") : nullptr;
+        const auto csF = pipeline::detectCharSectionsFields(charSectionsDbc.get(), csL);
+
+        const AppearanceBytes look = unpackAppearanceBytes(appearanceBytes);
+        pipeline::CharacterAppearance who;
+        who.raceId = raceId;
+        who.sexId = genderId;
+        who.skinId = look.skinId;
+        who.faceId = look.faceId;
+        who.hairStyleId = look.hairStyleId;
+        who.hairColorId = look.hairColorId;
+
+        // The underwear rows name art that was never shipped for some skin
+        // colours - Draenei 10 to 16 among them - and this caller can check.
+        body.sections = pipeline::resolveCharacterSections(
+            charSectionsDbc.get(), csF, who,
+            [](const std::string& path, void* ctx) {
+                return static_cast<pipeline::AssetManager*>(ctx)->fileExists(path);
+            },
+            &assets);
+
+        const auto& sections = *body.sections;
+        paths.push_back(sections.bodySkin.empty() ? defaultSkin : sections.bodySkin);
+        paths.insert(paths.end(), {sections.skinExtra, sections.faceLower,
+                                   sections.faceUpper, sections.hair});
+        paths.insert(paths.end(), sections.underwear.begin(), sections.underwear.end());
+    } else {
+        paths.push_back(defaultSkin);
+    }
+
+    for (std::string& key : paths) {
+        if (key.empty()) continue;
+        std::replace(key.begin(), key.end(), '/', '\\');
+        std::transform(key.begin(), key.end(), key.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (body.predecodedTextures.contains(key)) continue;
+        if (auto image = assets.loadTexture(key); image.isValid()) {
+            body.predecodedTextures.emplace(key, std::move(image));
+        }
+    }
+    return body;
+}
 
 void EntitySpawner::spawnOnlinePlayer(uint64_t guid,
                                     uint8_t raceId,
                                     uint8_t genderId,
                                     uint32_t appearanceBytes,
                                     uint8_t facialFeatures,
-                                    float x, float y, float z, float orientation) {
+                                    float x, float y, float z, float orientation,
+                                    PreparedPlayerBody body) {
     if (!renderer_ || !renderer_->getCharacterRenderer() || !assetManager_ || !assetManager_->isInitialized()) return;
     if (playerInstances_.count(guid)) return;
 
@@ -97,6 +203,11 @@ void EntitySpawner::spawnOnlinePlayer(uint64_t guid,
         }
     }
     auto* charRenderer = renderer_->getCharacterRenderer();
+    charRenderer->setPredecodedBLPCache(&body.predecodedTextures);
+    struct PredecodedGuard {
+        rendering::CharacterRenderer* renderer;
+        ~PredecodedGuard() { renderer->setPredecodedBLPCache(nullptr); }
+    } predecodedGuard{charRenderer};
 
     // Base geometry model: cache by (race, gender)
     uint32_t cacheKey = (static_cast<uint32_t>(raceId) << 8) | static_cast<uint32_t>(genderId & 0xFF);
@@ -114,49 +225,14 @@ void EntitySpawner::spawnOnlinePlayer(uint64_t guid,
         }
     }
     if (modelId == 0) {
-        game::Race race = static_cast<game::Race>(raceId);
-        game::Gender gender = (genderId == 1) ? game::Gender::FEMALE : game::Gender::MALE;
-        std::string m2Path = game::getPlayerModelPath(race, gender);
-        if (m2Path.empty()) {
-            LOG_WARNING("spawnOnlinePlayer: unknown race/gender for guid 0x", std::hex, guid, std::dec,
-                        " race=", static_cast<int>(raceId), " gender=", static_cast<int>(genderId));
-            return;
-        }
-
-        auto m2Data = assetManager_->readFile(m2Path);
-        if (m2Data.empty()) {
-            LOG_WARNING("spawnOnlinePlayer: failed to read M2: ", m2Path);
-            return;
-        }
-
-        pipeline::M2Model model = pipeline::M2Loader::load(m2Data);
-        if (model.vertices.empty()) {
-            LOG_WARNING("spawnOnlinePlayer: failed to parse M2: ", m2Path);
-            return;
-        }
-
-        // Skin file (only for WotLK M2s - vanilla has embedded skin)
-        std::string skinPath = pipeline::skinPathForM2(m2Path);
-        auto skinData = assetManager_->readFile(skinPath);
-        if (!skinData.empty() && model.version >= 264) {
-            pipeline::M2Loader::loadSkin(skinData, model);
-        }
-
-        // After skin loading, full model must be valid (vertices + indices)
-        if (!model.isValid()) {
-            LOG_WARNING("spawnOnlinePlayer: failed to load skin for M2: ", m2Path);
-            return;
-        }
-
-        // Only the three animations a standing player needs. Loading every
-        // external sequence of a character model stalls the frame.
-        pipeline::loadExternalAnimations(
-            *assetManager_, m2Path, m2Data, model,
-            {rendering::anim::STAND, rendering::anim::WALK, rendering::anim::RUN});
+        // Normally parsed already; the model can also have been dropped since.
+        if (!body.model) body.model = loadPlayerBaseModel(*assetManager_, raceId, genderId);
+        if (!body.model) return;
 
         modelId = nextPlayerModelId_++;
-        if (!charRenderer->loadModel(std::move(model), modelId)) {
-            LOG_WARNING("spawnOnlinePlayer: failed to load model to GPU: ", m2Path);
+        if (!charRenderer->loadModel(std::move(*body.model), modelId)) {
+            LOG_WARNING("spawnOnlinePlayer: failed to load model to GPU: race=",
+                        static_cast<int>(raceId), " gender=", static_cast<int>(genderId));
             return;
         }
 
@@ -201,29 +277,8 @@ void EntitySpawner::spawnOnlinePlayer(uint64_t guid,
     std::string skinExtraPath, hairTexturePath, faceLowerPath, faceUpperPath;
     std::vector<std::string> underwearPaths;
 
-    if (auto charSectionsDbc = assetManager_->loadDBC("CharSections.dbc");
-        charSectionsDbc && charSectionsDbc->isLoaded()) {
-        const auto* csL = pipeline::getActiveDBCLayout()
-            ? pipeline::getActiveDBCLayout()->getLayout("CharSections") : nullptr;
-        const auto csF = pipeline::detectCharSectionsFields(charSectionsDbc.get(), csL);
-
-        pipeline::CharacterAppearance who;
-        who.raceId = raceId;
-        who.sexId = genderId;
-        who.skinId = look.skinId;
-        who.faceId = look.faceId;
-        who.hairStyleId = look.hairStyleId;
-        who.hairColorId = look.hairColorId;
-
-        // The underwear rows name art that was never shipped for some skin
-        // colours - Draenei 10 to 16 among them - and this caller can check.
-        const auto sections = pipeline::resolveCharacterSections(
-            charSectionsDbc.get(), csF, who,
-            [](const std::string& path, void* ctx) {
-                return static_cast<pipeline::AssetManager*>(ctx)->fileExists(path);
-            },
-            assetManager_);
-
+    if (body.sections) {
+        const auto& sections = *body.sections;
         if (!sections.bodySkin.empty()) bodySkinPath = sections.bodySkin;
         skinExtraPath = sections.skinExtra;
         faceLowerPath = sections.faceLower;

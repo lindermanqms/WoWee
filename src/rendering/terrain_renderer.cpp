@@ -16,7 +16,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <iterator>
 #include <unordered_set>
 #include <limits>
 #include <cstring>
@@ -403,7 +405,6 @@ bool TerrainRenderer::loadTerrain(const pipeline::TerrainMesh& mesh,
             }
 
             registerRtChunk(gpuChunk, chunk);
-            chunkSpheres_.clear();
             chunks.push_back(gpuChunk);
         }
     }
@@ -477,7 +478,6 @@ bool TerrainRenderer::loadTerrainIncremental(const pipeline::TerrainMesh& mesh,
         }
 
         registerRtChunk(gpuChunk, chunk);
-        chunkSpheres_.clear();
         chunks.push_back(gpuChunk);
         uploaded++;
     }
@@ -632,10 +632,13 @@ bool TerrainRenderer::evictTexturesFor(size_t needBytes) {
     std::sort(candidates.begin(), candidates.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
 
+    // Past what was asked for, so that the next few thousand alpha maps do not
+    // each come back here: finding what is in use walks every chunk there is.
+    const size_t headroom = textureCacheBudgetBytes_ / 32;
     std::vector<VkTexture*> retired;
     size_t freedBytes = 0;
     for (const auto& [lastUse, key] : candidates) {
-        if (textureCacheBytes_ + needBytes <= textureCacheBudgetBytes_) break;
+        if (textureCacheBytes_ + needBytes + headroom <= textureCacheBudgetBytes_) break;
         auto it = textureCache.find(key);
         if (it == textureCache.end()) continue;
         textureCacheBytes_ -= it->second.approxBytes;
@@ -734,8 +737,9 @@ VkTexture* TerrainRenderer::loadTexture(const std::string& path) {
     return raw;
 }
 
-void TerrainRenderer::uploadPreloadedTextures(
-    const std::unordered_map<std::string, pipeline::BLPImage>& textures) {
+bool TerrainRenderer::uploadPreloadedTextures(
+    const std::unordered_map<std::string, pipeline::BLPImage>& textures,
+    size_t& next, float budgetMs) {
     auto normalizeKey = [](std::string key) {
         std::replace(key.begin(), key.end(), '/', '\\');
         std::transform(key.begin(), key.end(), key.begin(),
@@ -746,11 +750,21 @@ void TerrainRenderer::uploadPreloadedTextures(
     evictProtectFrom_ = textureCacheCounter_ + 1;
     vkCtx->beginUploadBatch();
 
-    for (const auto& [path, blp] : textures) {
+    const auto start = std::chrono::steady_clock::now();
+    bool worked = false;
+    for (auto at = std::next(textures.begin(), static_cast<std::ptrdiff_t>(next));
+         at != textures.end(); ++at) {
+        if (worked && budgetMs > 0.0f && std::chrono::duration<float, std::milli>(
+                std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+            break;
+        }
+        ++next;
+        const auto& [path, blp] = *at;
         std::string key = normalizeKey(path);
         if (textureCache.find(key) != textureCache.end()) continue;
         if (!blp.isValid()) continue;
 
+        worked = true;
         // This path added to the cache without consulting the budget at all,
         // so the preload for one tile could carry it past the limit and the
         // next loadTexture would find no room.
@@ -770,6 +784,7 @@ void TerrainRenderer::uploadPreloadedTextures(
     }
 
     vkCtx->endUploadBatch();
+    return next >= textures.size();
 }
 
 VkTexture* TerrainRenderer::createAlphaTexture(const std::vector<uint8_t>& alphaData) {
@@ -1074,10 +1089,9 @@ bool TerrainRenderer::initializeShadow(VkRenderPass shadowRenderPass) {
 }
 
 const std::vector<glm::vec4>& TerrainRenderer::chunkSpheres() {
-    if (chunkSpheres_.size() != chunks.size()) {
-        chunkSpheres_.clear();
-        chunkSpheres_.reserve(chunks.size());
-        for (const auto& c : chunks) chunkSpheres_.emplace_back(c.boundingSphereCenter, c.boundingSphereRadius);
+    // Chunks are only ever added at the end, so only the new ones are missing.
+    for (size_t i = chunkSpheres_.size(); i < chunks.size(); ++i) {
+        chunkSpheres_.emplace_back(chunks[i].boundingSphereCenter, chunks[i].boundingSphereRadius);
     }
     return chunkSpheres_;
 }
@@ -1174,17 +1188,22 @@ void TerrainRenderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSp
 }
 
 void TerrainRenderer::removeTile(int tileX, int tileY) {
-    int removed = 0;
-    auto it = chunks.begin();
-    while (it != chunks.end()) {
-        if (it->tileX == tileX && it->tileY == tileY) {
-            destroyChunkGPU(*it);
-            chunkSpheres_.clear();
-            it = chunks.erase(it);
-            removed++;
-        } else {
-            ++it;
-        }
+    // A tile's chunks lie side by side, so they go as one run. Taken one at a
+    // time each of the 256 moved the forty thousand behind it, which was most
+    // of a 60 ms frame for every tile left behind.
+    const auto ofTile = [tileX, tileY](const TerrainChunkGPU& c) {
+        return c.tileX == tileX && c.tileY == tileY;
+    };
+    chunkSpheres();  // one per chunk, so the same run comes out of both
+    std::ptrdiff_t removed = 0;
+    auto first = std::find_if(chunks.begin(), chunks.end(), ofTile);
+    while (first != chunks.end()) {
+        const auto last = std::find_if_not(first, chunks.end(), ofTile);
+        for (auto it = first; it != last; ++it) destroyChunkGPU(*it);
+        const auto at = chunkSpheres_.begin() + (first - chunks.begin());
+        chunkSpheres_.erase(at, at + (last - first));
+        removed += last - first;
+        first = std::find_if(chunks.erase(first, last), chunks.end(), ofTile);
     }
     if (removed > 0) {
         LOG_DEBUG("Removed ", removed, " terrain chunks for tile [", tileX, ",", tileY, "]");

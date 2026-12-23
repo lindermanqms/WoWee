@@ -110,7 +110,10 @@ public:
 
     void removeTile(int tileX, int tileY);
 
-    void uploadPreloadedTextures(const std::unordered_map<std::string, pipeline::BLPImage>& textures);
+    /// Uploads a tile's decoded textures from the `next`th on, until done or the
+    /// time runs out (0: no limit). Returns true when all are done.
+    bool uploadPreloadedTextures(const std::unordered_map<std::string, pipeline::BLPImage>& textures,
+                                 size_t& next, float budgetMs);
 
     /**
      * Render terrain
@@ -227,7 +230,8 @@ private:
     std::vector<TerrainChunkGPU> chunks;
 
     /// Each chunk's centre and radius, packed for the two passes that ask it of
-    /// all forty thousand every frame. Emptied by whatever changes `chunks`.
+    /// all forty thousand every frame. Always a prefix of `chunks`: added to at
+    /// the end by chunkSpheres(), and cut in the same place by removeTile().
     std::vector<glm::vec4> chunkSpheres_;
     const std::vector<glm::vec4>& chunkSpheres();
 

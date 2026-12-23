@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/coordinates.hpp"
+#include "rendering/stream_budget.hpp"
 #include "pipeline/adt_loader.hpp"
 #include "pipeline/terrain_mesh.hpp"
 #include "pipeline/m2_loader.hpp"
@@ -63,7 +64,7 @@ struct TerrainTile {
     // Instance IDs for cleanup on unload
     std::vector<uint32_t> wmoInstanceIds;
     std::vector<uint32_t> wmoUniqueIds;  // For WMO dedup cleanup on unload
-    /// Some of its doodads are gone already, so it cannot be kept.
+    /// Some of it is gone already, so it cannot be kept.
     bool unloadBegun = false;
     std::vector<uint32_t> m2InstanceIds;
     std::vector<uint32_t> doodadUniqueIds;  // For dedup cleanup on unload
@@ -169,6 +170,7 @@ struct FinalizingTile {
 
     // Incremental terrain upload state (splits TERRAIN phase across frames)
     bool terrainPreloaded = false;  // True after preloaded textures uploaded
+    size_t terrainTextureNext = 0;  // Next preloaded texture to upload
     int terrainChunkNext = 0;       // Next chunk index to upload (0-255, row-major)
     bool terrainMeshDone = false;   // True when all chunks uploaded
 
@@ -360,10 +362,10 @@ public:
     void processOneReadyTile();
 
     /** Process a bounded batch of ready tiles with async GPU upload (no sync wait) */
-    void processReadyTiles();
+    void processReadyTiles(float budgetMs = StreamBudget::kOnFootMs);
 
     /** Unload a bounded batch of distant tiles queued by streamTiles() (no frame-spike) */
-    void processPendingUnloads();
+    void processPendingUnloads(float budgetMs);
 
 private:
     /**
@@ -394,9 +396,13 @@ private:
 
     /**
      * Advance incremental finalization of a tile (one bounded unit of work).
+     * Stops at budgetMs where the work can be split; 0 is no limit.
      * Returns true when the tile is fully finalized (phase == DONE).
      */
-    bool advanceFinalization(FinalizingTile& ft);
+    bool advanceFinalization(FinalizingTile& ft, float budgetMs);
+
+    /// Takes one bounded piece of a loaded tile away. True once it is all gone.
+    bool unloadTileStep(const TileCoord& coord);
 
     /**
      * Background worker thread loop
@@ -434,6 +440,7 @@ private:
     float timeSinceLastUpdate = 0.0f;
     float proactiveStreamTimer_ = 0.0f;
     bool taxiStreamingMode_ = false;
+    StreamBudget streamBudget_;
     bool isCustomZone_ = false;
 
     // Collision data for custom zones (loaded from WOC files)
