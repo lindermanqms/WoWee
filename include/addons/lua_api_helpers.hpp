@@ -843,12 +843,19 @@ inline bool itemUseCooldown(game::GameHandler* gh, uint32_t itemId,
 }
 
 // Find GroupMember data for a GUID (for party members out of entity range)
-inline const game::GroupMember* findPartyMember(game::GameHandler* gh, uint64_t guid) {
+/// Anyone in the group, offline or not. The group list itself names everyone;
+/// health, level and the rest come later and only for those online.
+inline const game::GroupMember* findGroupMember(game::GameHandler* gh, uint64_t guid) {
     if (!gh || guid == 0) return nullptr;
     for (const auto& m : gh->getPartyData().members) {
-        if (m.guid == guid && m.hasPartyStats) return &m;
+        if (m.guid == guid) return &m;
     }
     return nullptr;
+}
+
+inline const game::GroupMember* findPartyMember(game::GameHandler* gh, uint64_t guid) {
+    const auto* member = findGroupMember(gh, guid);
+    return member && member->hasPartyStats ? member : nullptr;
 }
 
 /// The talent at a position in the tree, by the tab and index FrameXML counts

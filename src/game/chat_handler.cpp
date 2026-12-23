@@ -378,6 +378,10 @@ void ChatHandler::sendChatMessage(ChatType type, const std::string& message, con
     }
 
     addLocalChatMessage(echo);
+    // The server's copy is dropped as already shown, and the bubble with it.
+    if (owner_.chatBubbleCallbackRef() && (type == ChatType::SAY || type == ChatType::YELL)) {
+        owner_.chatBubbleCallbackRef()(echo.senderGuid, echo.message, type == ChatType::YELL);
+    }
 }
 
 void ChatHandler::sendAddonMessage(ChatType type, const std::string& message, const std::string& target) {

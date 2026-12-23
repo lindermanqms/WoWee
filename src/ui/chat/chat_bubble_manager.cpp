@@ -121,7 +121,8 @@ void ChatBubbleManager::render(game::GameHandler& gameHandler, const UIServices&
         const ImVec2 size(textSize.x + padding.x * 2.0f, textSize.y + padding.y * 2.0f);
         // The point is where the speaker's head is, and the bubble sits above
         // it, centred - which is what the window's pivot of (0.5, 1) did.
-        const ImVec2 topLeft(screenX - size.x * 0.5f, screenY - size.y);
+        // Lifted clear of the nameplate and target arrow at the same head.
+        const ImVec2 topLeft(screenX - size.x * 0.5f, screenY - size.y - fontSize * 2.0f);
 
         // Flat, dark and square with a one pixel edge, like the interface.
         const ImVec2 bottomRight(topLeft.x + size.x, topLeft.y + size.y);

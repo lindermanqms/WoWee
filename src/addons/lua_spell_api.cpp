@@ -190,7 +190,7 @@ static int lua_GetTotemInfo(lua_State* L) {
         lua_pushstring(L, "");
         lua_pushnumber(L, 0);
         lua_pushnumber(L, 0);
-        lua_pushnil(L);
+        lua_pushstring(L, "");
         return 5;
     }
     const auto& totem = gh->getTotemSlot(slot - 1);
@@ -205,9 +205,9 @@ static int lua_GetTotemInfo(lua_State* L) {
     lua_pushnumber(L, active ? durationSec : 0.0);
     if (active) {
         const std::string icon = gh->getSpellIconPath(totem.spellId);
-        if (!icon.empty()) lua_pushstring(L, icon.c_str()); else lua_pushnil(L);
+        if (!icon.empty()) lua_pushstring(L, icon.c_str()); else lua_pushstring(L, "");
     } else {
-        lua_pushnil(L);
+        lua_pushstring(L, "");
     }
     return 5;
 }

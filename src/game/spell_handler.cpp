@@ -4507,16 +4507,12 @@ void SpellHandler::handleDispelFailed(network::Packet& packet) {
 }
 
 void SpellHandler::handleTotemCreated(network::Packet& packet) {
-    // WotLK:       uint8 slot + packed_guid + uint32 duration + uint32 spellId
-    // TBC/Classic: uint8 slot + uint64 guid  + uint32 duration + uint32 spellId
-    const bool totemTbcLike = isPreWotlk();
-    if (!packet.hasRemaining(totemTbcLike ? 17u : 9u) ) return;
+    // uint8 slot + uint64 guid + uint32 duration + uint32 spellId, in every
+    // expansion. Read as packed, the guid's tail became the duration and the
+    // spell, and a totem had no icon and three weeks to run.
+    if (!packet.hasRemaining(17)) return;
     uint8_t slot = packet.readUInt8();
-    if (totemTbcLike)
-        /*uint64_t guid =*/ packet.readUInt64();
-    else
-        /*uint64_t guid =*/ packet.readPackedGuid();
-    if (!packet.hasRemaining(8)) return;
+    /*uint64_t guid =*/ packet.readUInt64();
     uint32_t duration = packet.readUInt32();
     uint32_t spellId  = packet.readUInt32();
     LOG_DEBUG("SMSG_TOTEM_CREATED: slot=", static_cast<int>(slot),

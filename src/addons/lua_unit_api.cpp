@@ -20,7 +20,7 @@ static int lua_UnitName(lua_State* L) {
         std::string uidStr(uid);
         toLowerInPlace(uidStr);
         uint64_t guid = gh ? resolveUnitGuid(gh, uidStr) : 0;
-        const auto* pm = findPartyMember(gh, guid);
+        const auto* pm = findGroupMember(gh, guid);
         if (pm && !pm->name.empty()) {
             lua_pushstring(L, pm->name.c_str());
         } else if (gh && guid != 0) {
