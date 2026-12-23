@@ -313,6 +313,7 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
     // Build frustum for culling bones
     Frustum updateFrustum;
     updateFrustum.extractFromMatrix(viewProjection);
+    viewFrustum_ = updateFrustum;
 
     // --- Smoke particle spawning (only iterate tracked smoke instances) ---
     std::uniform_real_distribution<float> distXY(rendering::SMOKE_OFFSET_XY_MIN, rendering::SMOKE_OFFSET_XY_MAX);
@@ -1028,6 +1029,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
 
     // Reuse persistent buffers (clear instead of reallocating)
     glowSprites_.clear();
+    const float flickerSeconds = lampFlickerClockSeconds();
 
     lastDrawCallCount = 0;
     const float lavaAnimSeconds = std::chrono::duration<float>(
@@ -1749,7 +1751,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                                 // gatherLocalLights, so the sprite and the pool of
                                 // light it casts rise and fall together.
                                 const float flicker = lampFlicker(
-                                    inst.position, lampFlickerClockSeconds(),
+                                    inst.position, flickerSeconds,
                                     0.82f, 0.12f, 0.06f);
                                 gs.color.a *= flicker;
                                 gs.size    *= 0.98f + 0.02f * flicker;
@@ -2170,7 +2172,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                 if (!skyMode_ && m2BlendIsAdditive(batch.blendMode) &&
                     (model.isBrazierOrFire || model.isTorch || model.isLanternLike)) {
                     const float flicker = lampFlicker(
-                        instance.position, lampFlickerClockSeconds(),
+                        instance.position, flickerSeconds,
                         0.82f, 0.12f, 0.06f);
                     mat->tintR = batch.tint.r * flicker;
                     mat->tintG = batch.tint.g * flicker;

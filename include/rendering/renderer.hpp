@@ -518,6 +518,17 @@ private:
     std::chrono::steady_clock::time_point lastFrameStart_{};
     float lastDeltaTime_ = 0.0f;           // cached for post-process pipeline
     bool createSecondaryCommandResources();
+
+    // The shadow pass, one secondary per kind of caster so they record at the
+    // same time. See renderer_shadow_record.cpp.
+    static constexpr uint32_t SHADOW_RECORDERS = 4;
+    VkCommandPool shadowCmdPools_[SHADOW_RECORDERS] = {};
+    VkCommandBuffer shadowCmds_[SHADOW_RECORDERS][MAX_FRAMES] = {};
+    bool createShadowRecorders();
+    void destroyShadowRecorders();
+    /// Records terrain, buildings, doodads and characters into the open shadow
+    /// pass: in secondaries when the recorders exist, inline otherwise.
+    void recordShadowCasters(bool dynamicRendering, const VkViewport& vp, const VkRect2D& sc);
     void destroySecondaryCommandResources();
     VkCommandBuffer beginSecondary(uint32_t secondaryIndex);
     void setSecondaryViewportScissor(VkCommandBuffer cmd);

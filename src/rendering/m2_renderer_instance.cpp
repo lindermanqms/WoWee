@@ -553,9 +553,11 @@ void M2Renderer::gatherCandidates(const glm::vec3& queryMin, const glm::vec3& qu
                   }
               });
 
-    // Safety fallback to preserve collision correctness if the spatial index
-    // misses candidates (e.g. during streaming churn).
-    if (outIndices.empty() && !instances.empty()) {
+    // Every instance, but only while the index is waiting to be rebuilt. An
+    // index that is current and answers "nothing here" is right: a street has no
+    // doodad in it, and walking sixty thousand to confirm that several times a
+    // frame was the most expensive floor query in the game.
+    if (outIndices.empty() && spatialIndexDirty_) {
         outIndices.reserve(instances.size());
         for (size_t i = 0; i < instances.size(); i++) {
             outIndices.push_back(i);

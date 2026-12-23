@@ -105,3 +105,21 @@ TEST_CASE_METHOD(PackagedAddon, "Legacy addon settings seed config without overr
         CHECK(manager.interfaceCommandBoolean("CharacterSettings.value == 48"));
     }
 }
+
+TEST_CASE_METHOD(PackagedAddon, "Binary strings and every kind of key are saved whole",
+                 "[addons][saved-variables]") {
+    const std::string same =
+        "PackagedSettings.bin == 'a\\0b\\r\\n\\\\\"' and PackagedSettings['k\\0'] == 1 and "
+        "PackagedSettings[1.5] == 2 and PackagedSettings[true] == 3";
+    {
+        addons::AddonManager manager;
+        load(manager);
+        REQUIRE(manager.runScript(
+            "PackagedSettings = {bin = 'a\\0b\\r\\n\\\\\"', ['k\\0'] = 1, [1.5] = 2, [true] = 3}"));
+        CHECK(manager.interfaceCommandBoolean(same));
+        manager.saveAllSavedVariables();
+    }
+    addons::AddonManager manager;
+    load(manager);
+    CHECK(manager.interfaceCommandBoolean(same));
+}

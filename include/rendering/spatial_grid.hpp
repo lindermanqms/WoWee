@@ -134,13 +134,16 @@ inline void gatherIds(const SpatialGrid& grid, const glm::vec3& queryMin,
     seen.clear();
     const GridCell minCell = toSpatialCell(queryMin);
     const GridCell maxCell = toSpatialCell(queryMax);
+    // One cell files an id once, so there is nothing to tell apart. This is
+    // most queries: they are a few yards wide and a cell is sixty four.
+    const bool oneCell = minCell == maxCell;
     for (int z = minCell.z; z <= maxCell.z; z++) {
         for (int y = minCell.y; y <= maxCell.y; y++) {
             for (int x = minCell.x; x <= maxCell.x; x++) {
                 auto it = grid.find(GridCell{.x = x, .y = y, .z = z});
                 if (it == grid.end()) continue;
                 for (uint32_t id : it->second) {
-                    if (!seen.insert(id).second) continue;
+                    if (!oneCell && !seen.insert(id).second) continue;
                     onId(id);
                 }
             }

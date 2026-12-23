@@ -12488,6 +12488,32 @@ bool LuaEngine::dispatchSlashCommand(const std::string& command, const std::stri
 
 static void serializeLuaValue(lua_State* L, int idx, std::string& out, int indent);
 
+/// A string as Lua source, whole: addons keep binary data in these, so the
+/// length is Lua's and a zero byte is written as an escape rather than ending
+/// it. Everything else a quoted string may hold raw stays raw.
+static void serializeLuaString(lua_State* L, int idx, std::string& out) {
+    std::size_t len = 0;
+    const char* s = lua_tolstring(L, idx, &len);
+    out += '"';
+    for (std::size_t i = 0; i < len; ++i) {
+        switch (s[i]) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\0': out += "\\000"; break;
+            default:   out += s[i]; break;
+        }
+    }
+    out += '"';
+}
+
+static void serializeLuaNumber(double v, std::string& out) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.17g", v);
+    out += buf;
+}
+
 static void serializeLuaTable(lua_State* L, int idx, std::string& out, int indent) {
     out += "{\n";
     std::string pad(indent + 2, ' ');
@@ -12496,15 +12522,15 @@ static void serializeLuaTable(lua_State* L, int idx, std::string& out, int inden
         out += pad;
         // Key
         if (lua_type(L, -2) == LUA_TSTRING) {
-            const char* k = lua_tostring(L, -2);
-            out += "[\"";
-            for (const char* p = k; *p; ++p) {
-                if (*p == '"' || *p == '\\') out += '\\';
-                out += *p;
-            }
-            out += "\"] = ";
+            out += '[';
+            serializeLuaString(L, -2, out);
+            out += "] = ";
         } else if (lua_type(L, -2) == LUA_TNUMBER) {
-            out += "[" + std::to_string(static_cast<long long>(lua_tonumber(L, -2))) + "] = ";
+            out += '[';
+            serializeLuaNumber(lua_tonumber(L, -2), out);
+            out += "] = ";
+        } else if (lua_type(L, -2) == LUA_TBOOLEAN) {
+            out += lua_toboolean(L, -2) ? "[true] = " : "[false] = ";
         } else {
             lua_pop(L, 1);
             continue;
@@ -12521,25 +12547,8 @@ static void serializeLuaValue(lua_State* L, int idx, std::string& out, int inden
     switch (lua_type(L, idx)) {
         case LUA_TNIL:     out += "nil"; break;
         case LUA_TBOOLEAN: out += lua_toboolean(L, idx) ? "true" : "false"; break;
-        case LUA_TNUMBER: {
-            double v = lua_tonumber(L, idx);
-            char buf[64];
-            snprintf(buf, sizeof(buf), "%.17g", v);
-            out += buf;
-            break;
-        }
-        case LUA_TSTRING: {
-            const char* s = lua_tostring(L, idx);
-            out += '"';
-            for (const char* p = s; *p; ++p) {
-                if (*p == '"' || *p == '\\') out += '\\';
-                else if (*p == '\n') { out += "\\n"; continue; }
-                else if (*p == '\r') continue;
-                out += *p;
-            }
-            out += '"';
-            break;
-        }
+        case LUA_TNUMBER:  serializeLuaNumber(lua_tonumber(L, idx), out); break;
+        case LUA_TSTRING:  serializeLuaString(L, idx, out); break;
         case LUA_TTABLE:
             serializeLuaTable(L, idx, out, indent);
             break;
@@ -12588,7 +12597,8 @@ bool LuaEngine::loadSavedVariables(const std::string& path) {
     if (!f.is_open()) return false; // No saved data yet - not an error
     std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (content.empty()) return true;
-    int err = luaL_dostring(L_, content.c_str());
+    int err = luaL_loadbuffer(L_, content.data(), content.size(), path.c_str());
+    if (err == 0) err = lua_pcall(L_, 0, 0, 0);
     if (err != 0) {
         LOG_WARNING("LuaEngine: error loading saved variables from '", path, "': ",
                     lua_tostring(L_, -1));
@@ -12634,12 +12644,18 @@ bool LuaEngine::saveSavedVariables(const std::string& path, const std::vector<st
         std::filesystem::create_directories(path.substr(0, lastSlash), ec);
     }
 
-    std::ofstream f(path);
-    if (!f.is_open()) {
+    // Beside it and then over it, so a client killed mid-write leaves the
+    // previous settings rather than half a file.
+    const std::string pending = path + ".new";
+    std::ofstream f(pending, std::ios::binary);
+    f << output;
+    f.close();
+    std::error_code renamed;
+    if (f) std::filesystem::rename(pending, path, renamed);
+    if (!f || renamed) {
         LOG_WARNING("LuaEngine: cannot write saved variables to '", path, "'");
         return false;
     }
-    f << output;
     LOG_INFO("LuaEngine: saved variables to '", path, "' (", output.size(), " bytes)");
     return true;
 }

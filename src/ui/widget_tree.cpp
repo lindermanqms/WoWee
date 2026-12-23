@@ -831,6 +831,7 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     const auto solveStart = std::chrono::steady_clock::now();
     visibleThisPass_ = 0;
     visibleIds_.clear();
+    cleanPass_ = layoutGeneration_ == generationAtLastPass_;
 
     Widget& rootW = widgets_[rootId_];
     rootW.left = 0.0f;
@@ -920,6 +921,12 @@ void WidgetTree::markSubtreeHidden(uint32_t id) {
 }
 
 void WidgetTree::layoutWidget(uint32_t id, float screenW, float screenH) {
+    // Its rect can still be asked for or anchored to, which is why a pass where
+    // anything moved does place it. When nothing did, it is already right.
+    if (cleanPass_) {
+        const Widget* hidden = get(id);
+        if (hidden && !hidden->shown && hidden->hiddenSubtreeMarked) return;
+    }
     layoutWidgetSelf(id, screenW, screenH);
 
     // A hidden frame's descendants are hidden too - visibleChain is `shown`

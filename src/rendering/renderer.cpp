@@ -4252,6 +4252,8 @@ bool Renderer::createSecondaryCommandResources() {
         }
     }
 
+    if (!createShadowRecorders()) destroyShadowRecorders();
+
     parallelRecordingEnabled_ = true;
     LOG_INFO("Multithreaded rendering: ", NUM_WORKERS, " worker threads, ",
              NUM_SECONDARIES, " secondary buffers [ENABLED]");
@@ -4262,6 +4264,8 @@ void Renderer::destroySecondaryCommandResources() {
     if (!vkCtx) return;
     VkDevice device = vkCtx->getDevice();
     vkDeviceWaitIdle(device);
+
+    destroyShadowRecorders();
 
     // Secondary buffers are freed when their pool is destroyed
     for (auto& workerCmdPool : workerCmdPools_) {
@@ -4486,6 +4490,7 @@ void Renderer::renderShadowPass() {
         renderInfo.renderArea = {.offset = {.x = 0, .y = 0}, .extent = {.width = SHADOW_MAP_SIZE, .height = SHADOW_MAP_SIZE}};
         renderInfo.layerCount = 1;
         renderInfo.pDepthAttachment = &depthAttach;
+        if (shadowCmdPools_[0]) renderInfo.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
         vkCmdBeginRendering(currentCmd, &renderInfo);
     } else {
         VkRenderPassBeginInfo rpInfo{};
@@ -4497,30 +4502,14 @@ void Renderer::renderShadowPass() {
         clear.depthStencil = {.depth = 1.0f, .stencil = 0};
         rpInfo.clearValueCount = 1;
         rpInfo.pClearValues = &clear;
-        vkCmdBeginRenderPass(currentCmd, &rpInfo, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBeginRenderPass(currentCmd, &rpInfo, shadowCmdPools_[0]
+            ? VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS : VK_SUBPASS_CONTENTS_INLINE);
     }
 
     VkViewport vp{.x = 0, .y = 0, .width = static_cast<float>(SHADOW_MAP_SIZE), .height = static_cast<float>(SHADOW_MAP_SIZE), .minDepth = 0.0f, .maxDepth = 1.0f};
-    vkCmdSetViewport(currentCmd, 0, 1, &vp);
     VkRect2D sc{.offset = {.x = 0, .y = 0}, .extent = {.width = SHADOW_MAP_SIZE, .height = SHADOW_MAP_SIZE}};
-    vkCmdSetScissor(currentCmd, 0, 1, &sc);
 
-    // Phase 7/8: render shadow casters
-    const float shadowCullRadius = shadowDistance_ * 1.35f;
-    {
-    if (terrainRenderer) {
-        terrainRenderer->renderShadow(currentCmd, lightSpaceMatrix, shadowCenter, shadowCullRadius);
-    }
-    if (wmoRenderer) {
-        wmoRenderer->renderShadow(currentCmd, lightSpaceMatrix, shadowCenter, shadowCullRadius);
-    }
-    if (m2Renderer) {
-        m2Renderer->renderShadow(currentCmd, lightSpaceMatrix, globalTime, shadowCenter, shadowCullRadius);
-    }
-    if (characterRenderer) {
-        characterRenderer->renderShadow(currentCmd, lightSpaceMatrix, shadowCenter, shadowCullRadius);
-    }
-    }
+    recordShadowCasters(dynamicRendering, vp, sc);
 
     if (dynamicRendering) {
         vkCmdEndRendering(currentCmd);

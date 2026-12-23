@@ -8,6 +8,7 @@
 #include "pipeline/blp_loader.hpp"
 #include "pipeline/grass_clearing.hpp"
 #include "rendering/m2_model_classifier.hpp"
+#include "rendering/frustum.hpp"
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 #include <glm/glm.hpp>
@@ -1198,6 +1199,9 @@ private:
     /// far off to be drawn still throws a shadow into view at a low sun.
     void refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float shadowRadius);
     std::vector<uint32_t> nearIndices_;
+    /// The view the instances were last updated for; particles outside it are
+    /// simulated but not written out.
+    Frustum viewFrustum_;
     glm::vec3 nearSetCenter_{0.0f};
     float nearSetBaseDist_ = 0.0f;       ///< base doodad distance it was built for
     float nearSetViewDist_ = 0.0f;

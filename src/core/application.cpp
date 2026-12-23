@@ -1,4 +1,5 @@
 #include "core/application.hpp"
+#include "core/quit_signal.hpp"
 #if defined(WOWEE_IOS)
 #include "core/ios_platform.hpp"
 #include <TargetConditionals.h>
@@ -1452,7 +1453,19 @@ void Application::run() {
         // Delta, and the start of the frame the cap above will pace. Taken
         // together from one clock reading so the two cannot disagree about
         // where the frame began.
+        if (gQuitSignalled) window->setShouldClose(true);
         const std::int64_t deltaNs = pacer.tickNs();
+        // WOWEE_FRAMETIMES=<file>: every frame's milliseconds, one a line. An
+        // average hides the hitches; this is what they are counted from.
+        static std::FILE* const frameTimes = [] {
+            const char* path = std::getenv("WOWEE_FRAMETIMES");
+            return (path && *path) ? std::fopen(path, "w") : nullptr;
+        }();
+        if (frameTimes) {
+            static int unflushed = 0;
+            std::fprintf(frameTimes, "%.3f\n", static_cast<double>(deltaNs) / 1e6);
+            if (++unflushed >= 30) { std::fflush(frameTimes); unflushed = 0; }
+        }
         // Capped, so a stall - a breakpoint, a swapchain rebuild, a machine
         // coming back from sleep - does not teleport everything that
         // integrates over it.

@@ -1,3 +1,4 @@
+#include "core/quit_signal.hpp"
 #include "core/application.hpp"
 #include "core/config_paths.hpp"
 #if defined(WOWEE_IOS)
@@ -172,8 +173,8 @@ static int runMain([[maybe_unused]] int argc, [[maybe_unused]] char* argv[]) {
         sigaction(SIGABRT, &sa, nullptr);
         sigaction(SIGFPE,  &sa, nullptr);
     }
-    std::signal(SIGTERM, [](int) { std::_Exit(1); });
-    std::signal(SIGINT,  [](int) { std::_Exit(1); });
+    std::signal(SIGTERM, wowee::core::onQuitSignal);
+    std::signal(SIGINT,  wowee::core::onQuitSignal);
 #elif defined(__ANDROID__)
     // Android already has a crash reporter, and it is a far better one than
     // this: debuggerd writes a symbolised tombstone and the abort message to
