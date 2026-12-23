@@ -426,7 +426,7 @@ static int lua_UnitIsTapped(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "target");
     auto* unit = resolveUnit(L, uid);
     if (!unit) { return luaReturnFalse(L); }
-    lua_pushboolean(L, (unit->getDynamicFlags() & 0x0004) != 0); // UNIT_DYNFLAG_TAPPED_BY_PLAYER
+    lua_pushboolean(L, (unit->getDynamicFlags() & game::UNIT_DYNFLAG_TAPPED) != 0);
     return 1;
 }
 
@@ -447,7 +447,7 @@ static int lua_UnitIsTappedByAllThreatList(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "target");
     auto* unit = resolveUnit(L, uid);
     if (!unit) { return luaReturnFalse(L); }
-    lua_pushboolean(L, (unit->getDynamicFlags() & 0x0008) != 0);
+    lua_pushboolean(L, (unit->getDynamicFlags() & game::UNIT_DYNFLAG_TAPPED_BY_ALL_THREAT_LIST) != 0);
     return 1;
 }
 
