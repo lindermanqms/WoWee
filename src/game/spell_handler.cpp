@@ -1203,6 +1203,7 @@ void SpellHandler::cancelCast() {
     }
     owner_.pendingGameObjectInteractGuidRef() = 0;
     owner_.lastInteractedGoGuidRef() = 0;
+    const uint32_t stoppedSpellId = currentCastSpellId_;
     casting_ = false;
     castIsChannel_ = false;
     currentCastSpellId_ = 0;
@@ -1212,7 +1213,7 @@ void SpellHandler::cancelCast() {
     queuedSpellId_ = 0;
     queuedSpellTarget_ = 0;
     if (owner_.addonEventCallbackRef())
-        owner_.addonEventCallbackRef()("UNIT_SPELLCAST_STOP", {"player"});
+        owner_.addonEventCallbackRef()("UNIT_SPELLCAST_STOP", spellcastArgs("player", stoppedSpellId));
     // Remove lingering precast visual effects
     if (auto* renderer = owner_.services().renderer) {
         if (auto* svs = renderer->getSpellVisualSystem())
@@ -1781,7 +1782,7 @@ void SpellHandler::stopRestorationPresentation() {
     restorationTimeTotal_ = 0.0f;
     if (owner_.addonEventCallbackRef()) {
         owner_.addonEventCallbackRef()("UNIT_SPELLCAST_CHANNEL_STOP",
-                                       {"player", std::to_string(stoppedSpell)});
+                                       spellcastArgs("player", stoppedSpell));
     }
 }
 
@@ -1846,7 +1847,7 @@ void SpellHandler::refreshRestorationFromPlayerAuras() {
         }
         if (owner_.addonEventCallbackRef()) {
             owner_.addonEventCallbackRef()("UNIT_SPELLCAST_CHANNEL_START",
-                                           {"player", std::to_string(spellId)});
+                                           spellcastArgs("player", spellId));
         }
     }
 }
@@ -4309,23 +4310,26 @@ void SpellHandler::handleSpellDelayed(network::Packet& packet) {
     uint32_t delayMs = packet.readUInt32();
     if (delayMs == 0) return;
     float delaySec = delayMs / 1000.0f;
+    uint32_t delayedSpellId = 0;
     if (caster == owner_.getPlayerGuid()) {
         if (casting_) {
             castTimeRemaining_ += delaySec;
             castTimeTotal_     += delaySec;
+            delayedSpellId      = currentCastSpellId_;
         }
     } else {
         auto it = unitCastStates_.find(caster);
         if (it != unitCastStates_.end() && it->second.casting) {
             it->second.timeRemaining += delaySec;
             it->second.timeTotal     += delaySec;
+            delayedSpellId            = it->second.spellId;
         }
     }
     // The cast bar redraws itself from this: it is already on screen and its
     // end moved, so without the event it counts down to the wrong moment.
     const std::string delayedUnit = owner_.guidToUnitId(caster);
     if (!delayedUnit.empty()) {
-        owner_.fireAddonEvent("UNIT_SPELLCAST_DELAYED", {delayedUnit});
+        owner_.fireAddonEvent("UNIT_SPELLCAST_DELAYED", spellcastArgs(delayedUnit, delayedSpellId));
     }
 }
 
@@ -5327,7 +5331,9 @@ void SpellHandler::handleChannelUpdate(network::Packet& packet) {
         : packet.readPackedGuid();
     if (!packet.hasRemaining(4)) return;
     uint32_t chanRemainMs = packet.readUInt32();
+    uint32_t chanSpellId = 0;
     if (chanCaster2 == owner_.getPlayerGuid()) {
+        chanSpellId = currentCastSpellId_;
         castTimeRemaining_ = chanRemainMs / 1000.0f;
         if (chanRemainMs == 0) {
             casting_ = false;
@@ -5337,6 +5343,7 @@ void SpellHandler::handleChannelUpdate(network::Packet& packet) {
     } else if (chanCaster2 != 0) {
         auto it = unitCastStates_.find(chanCaster2);
         if (it != unitCastStates_.end()) {
+            chanSpellId = it->second.spellId;
             it->second.timeRemaining = chanRemainMs / 1000.0f;
             if (chanRemainMs == 0) unitCastStates_.erase(it);
         }
@@ -5346,7 +5353,7 @@ void SpellHandler::handleChannelUpdate(network::Packet& packet) {
     // Every update, not only the last: a channel that reticks or is pushed
     // back moves its bar, and the bar is already on screen.
     if (const std::string chanUnit = owner_.guidToUnitId(chanCaster2); !chanUnit.empty()) {
-        owner_.fireAddonEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", {chanUnit});
+        owner_.fireAddonEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", spellcastArgs(chanUnit, chanSpellId));
     }
     // Fire UNIT_SPELLCAST_CHANNEL_STOP when channel ends
     if (chanRemainMs == 0) {
@@ -5356,7 +5363,7 @@ void SpellHandler::handleChannelUpdate(network::Packet& packet) {
         }
         auto unitId = owner_.guidToUnitId(chanCaster2);
         if (!unitId.empty())
-            owner_.fireAddonEvent("UNIT_SPELLCAST_CHANNEL_STOP", {unitId});
+            owner_.fireAddonEvent("UNIT_SPELLCAST_CHANNEL_STOP", spellcastArgs(unitId, chanSpellId));
     }
 }
 
