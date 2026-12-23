@@ -5341,11 +5341,20 @@ void registerSystemLuaAPI(lua_State* L) {
                 {"GetHolidayBGHonorCurrencyBonuses", lua_BattlegroundHonorBonusesNone},
                 {"GetBattlefieldInstanceInfo",       lua_GetBattlefieldInstanceInfo},
                 {"GetNumBattlefields",       lua_GetNumBattlefields},
-                // Sorting the battleground list. This client sorts its own, so
-                // there is nothing to do - but the name has to exist, because
-                // PVPBattlegroundFrame_OnShow calls it and a nil global raises
-                // as the panel opens.
-                {"SortBGList",               lua_ReturnNothing},
+                {"SortBGList", [](lua_State* L) {
+                    // The DBC loader sorts once, preserving the UI's selected index.
+                    if (auto* gh = getGameHandler(L)) (void)gh->getBattlegroundTypes();
+                    return 0;
+                }},
+
+                {"StopMusic", [](lua_State* L) {
+                    auto* services = getLuaServices(L);
+                    if (auto* audio = services ? services->audioCoordinator : nullptr) {
+                        if (auto* music = audio->getMusicManager()) music->stopMusic(0.0f);
+                    }
+                    return 0;
+                }},
+
                 // Stationery for a letter. None is carried, and the picker
                 // draws the default when the count is zero - which it could
                 // not do while the count raised.
@@ -5987,7 +5996,6 @@ void registerSystemLuaAPI(lua_State* L) {
             lua_pushnumber(L, done);
             return 1;
         }},
-                {"GetMultiCastTotemSpells",  lua_ReturnNil},
                 {"GetVoiceStatus",           lua_ReturnFalse},
                 {"GetMuteStatus",            lua_ReturnFalse},
                 {"GetActiveVoiceChannel",    lua_ReturnNil},
@@ -6118,8 +6126,6 @@ void registerSystemLuaAPI(lua_State* L) {
         }},
                 {"IsHarmfulItem",            lua_ReturnFalse},
                 {"IsHelpfulItem",            lua_ReturnFalse},
-                {"IsHarmfulSpell",           lua_ReturnFalse},
-                {"IsHelpfulSpell",           lua_ReturnFalse},
                 // Shown only while there is something to possess *and* a way
                 // out of it. The bar's second button is the escape - see
                 // GetPossessInfo below - so offering the bar without being

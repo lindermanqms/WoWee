@@ -2193,8 +2193,6 @@ void registerActionLuaAPI(lua_State* L) {
                 {"IsConsumableSpell",       lua_AnswerNo},
                 {"IsCurrentItem",           lua_AnswerNo},
                 {"UnitIsPVPSanctuary",      lua_AnswerNo},
-                {"GetMacroSpell",           lua_ReturnNothing2},
-                {"StopMusic",               lua_ReturnNothing2},
                 {"MouselookStop",           lua_MouselookStop},
                 {"SetOverrideBinding",      lua_SetOverrideBinding},
                 {"SetOverrideBindingSpell", lua_SetOverrideBindingSpell},

@@ -389,3 +389,12 @@ TEST_CASE("a percent cost is a share of the pool, rounded down", "[spellclass][c
     CHECK(percentPowerCost(159, 5) == 7);
     CHECK(percentPowerCost(0, 9) == 0);
 }
+
+TEST_CASE("Spell disposition uses spell effects and both implicit targets") {
+    CHECK(spellDisposition({2, 6, 0}, {6, 6, 0}, {}) == SpellDisposition::Harmful);
+    CHECK(spellDisposition({6, 0, 0}, {22, 0, 0}, {15, 0, 0}) == SpellDisposition::Harmful);
+    CHECK(spellDisposition({6, 0, 0}, {1, 0, 0}, {}) == SpellDisposition::Helpful);
+    CHECK(spellDisposition({10, 0, 0}, {63, 0, 0}, {31, 0, 0}) == SpellDisposition::Helpful);
+    CHECK(spellDisposition({38, 0, 0}, {25, 0, 0}, {}) == SpellDisposition::Either);
+    CHECK(spellDisposition({47, 0, 0}, {1, 0, 0}, {}) == SpellDisposition::Neutral);
+}

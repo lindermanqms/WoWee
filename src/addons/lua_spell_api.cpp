@@ -5,6 +5,8 @@
 #include "game/item_text.hpp"
 #include "addons/lua_engine.hpp"
 #include "core/logger.hpp"
+#include "ui/chat/macro_evaluator.hpp"
+#include "ui/macro_text.hpp"
 #include <set>
 
 namespace wowee::addons {
@@ -22,7 +24,8 @@ namespace {
 /// Rank arrives from the DBC as text, "Rank 4", so the number is parsed out of
 /// it. A spell with no rank string, which is most of them, sorts as rank zero:
 /// right, because it is the only one of its name.
-uint32_t highestKnownRankByName(game::GameHandler* gh, const std::string& name) {
+uint32_t highestKnownRankByName(game::GameHandler* gh, const std::string& name,
+                                const std::string& requestedRank = {}) {
     std::string wanted(name);
     toLowerInPlace(wanted);
 
@@ -35,6 +38,12 @@ uint32_t highestKnownRankByName(game::GameHandler* gh, const std::string& name) 
 
         int rank = 0;
         const std::string& rankText = gh->getSpellRank(sid);
+        if (!requestedRank.empty()) {
+            std::string rank = rankText;
+            toLowerInPlace(rank);
+            if (rank == requestedRank) return sid;
+            continue;
+        }
         if (!rankText.empty()) {
             std::string lowered = rankText;
             toLowerInPlace(lowered);
@@ -49,6 +58,101 @@ uint32_t highestKnownRankByName(game::GameHandler* gh, const std::string& name) 
 
 }  // namespace
 
+
+static int lua_SpellDisposition(lua_State* L, bool helpful) {
+    auto* gh = getGameHandler(L);
+    const auto id = spellIdForCall(L, gh);
+    bool matches = false;
+    if (id) {
+        gh->loadSpellNameCache();
+        const auto& spells = gh->spellNameCacheRef();
+        if (const auto spell = spells.find(id); spell != spells.end())
+            matches = helpful ? spell->second.helpful : spell->second.harmful;
+    }
+    lua_pushboolean(L, matches);
+    return 1;
+}
+
+static int lua_GetMacroSpell(lua_State* L) {
+    auto* gh = getGameHandler(L);
+    if (!gh) return 0;
+    uint32_t macroId = 0;
+    if (lua_isnumber(L, 1)) {
+        const auto index = lua_tointeger(L, 1);
+        if (index > 0 && index <= 54) macroId = static_cast<uint32_t>(index);
+    } else if (const char* name = lua_tostring(L, 1)) {
+        for (const auto id : gh->getMacroIds()) {
+            if (gh->getMacroName(id) == name) {
+                macroId = id;
+                break;
+            }
+        }
+    }
+    if (!macroId) return 0;
+    const auto& body = gh->getMacroText(macroId);
+    auto resolve = [&](const std::string& options) -> uint32_t {
+        uint64_t target = 0;
+        auto spell = ui::evaluateMacroConditionals(options, *gh, target);
+        if (spell.starts_with('!')) spell.erase(0, 1);
+        const auto rankStart = spell.rfind('(');
+        if (rankStart != std::string::npos && spell.ends_with(')')) {
+            auto rank = spell.substr(rankStart + 1, spell.size() - rankStart - 2);
+            toLowerInPlace(rank);
+            auto name = spell.substr(0, rankStart);
+            if (const auto end = name.find_last_not_of(" \t"); end != std::string::npos)
+                name.resize(end + 1);
+            if (const auto id = highestKnownRankByName(gh, name, rank)) return id;
+        }
+        return highestKnownRankByName(gh, spell);
+    };
+
+    uint32_t spellId = 0;
+    const auto tooltip = ui::macroShowtooltipArg(body);
+    if (!tooltip.empty() && tooltip != "__auto__") spellId = resolve(tooltip);
+    if (!spellId) {
+        for (const auto& command : ui::macroCommandLines(body)) {
+            const auto split = command.find_first_of(" \t");
+            if (split == std::string::npos) continue;
+            auto verb = command.substr(0, split);
+            toLowerInPlace(verb);
+            if (verb == "/cast" || verb == "/use") {
+                spellId = resolve(command.substr(split + 1));
+                if (spellId) break;
+            }
+        }
+    }
+    if (!spellId) return 0;
+    lua_pushstring(L, gh->getSpellName(spellId).c_str());
+    lua_pushstring(L, gh->getSpellRank(spellId).c_str());
+    lua_pushnumber(L, spellId);
+    return 3;
+}
+
+static int lua_GetMultiCastTotemSpells(lua_State* L) {
+    auto* gh = getGameHandler(L);
+    const auto actionId = luaL_optinteger(L, 1, 0);
+    constexpr int kSlotsPerPage = 4;
+    constexpr int kPages = 3;
+    if (!gh || actionId < 1 || actionId > kSlotsPerPage * kPages) return 0;
+    const auto slot = (actionId - 1) % kSlotsPerPage + 1;
+    gh->loadSpellNameCache();
+    const auto& spells = gh->spellNameCacheRef();
+    std::set<std::string> names;
+    for (const auto id : gh->getKnownSpells()) {
+        if (const auto spell = spells.find(id);
+            spell != spells.end() && spell->second.totemSlot == slot)
+            names.insert(spell->second.name);
+    }
+    luaL_checkstack(L, static_cast<int>(names.size()), "totem spell list");
+    int count = 0;
+    for (const auto& name : names) {
+        if (const auto id = highestKnownRankByName(gh, name)) {
+            lua_pushnumber(L, id);
+            ++count;
+        }
+    }
+    return count;
+}
 
 // ---- Finishing a spell that is waiting for a target ----
 //
@@ -1259,6 +1363,10 @@ void registerSpellLuaAPI(lua_State* L) {
                 {"UnitCastingInfo",   lua_UnitCastingInfo},
                 {"UnitChannelInfo",   lua_UnitChannelInfo},
                 {"CastSpellByName",   lua_CastSpellByName},
+                {"IsHarmfulSpell", [](lua_State* L) { return lua_SpellDisposition(L, false); }},
+                {"IsHelpfulSpell", [](lua_State* L) { return lua_SpellDisposition(L, true); }},
+                {"GetMacroSpell", lua_GetMacroSpell},
+                {"GetMultiCastTotemSpells", lua_GetMultiCastTotemSpells},
                 {"CastSpellByID",       lua_CastSpellByID},
                 {"IsSpellKnown",      lua_IsSpellKnown},
                 {"GetNumSpellTabs",   lua_GetNumSpellTabs},
