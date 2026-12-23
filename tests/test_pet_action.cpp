@@ -62,3 +62,14 @@ TEST_CASE("a spell id larger than 24 bits cannot corrupt the type", "[pet]") {
     REQUIRE(petActionType(packed) == ActionType::Enabled);
     REQUIRE(petActionId(packed) == 0x00FFFFFFu);
 }
+
+TEST_CASE("stay and passive are non-zero slots despite zero action id", "[pet]") {
+    // Regression for GetPetActionSlotUsable / CastPetAction checking
+    // `(packed & 0x00FFFFFF) != 0`, which treated Stay and Passive as empty.
+    const uint32_t stay    = packPetAction(ActionType::Command,  kStay);
+    const uint32_t passive = packPetAction(ActionType::Reaction, kPassive);
+    REQUIRE(petActionId(stay) == 0u);
+    REQUIRE(petActionId(passive) == 0u);
+    REQUIRE(stay != 0u);
+    REQUIRE(passive != 0u);
+}

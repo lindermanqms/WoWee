@@ -188,7 +188,9 @@ static int lua_UnitExists(lua_State* L) {
     // all; the selection stays for the interaction path, and the interface is
     // told what it asked, which is that there is no unit here.
     if (unit) {
-        lua_pushboolean(L, 1);
+        // 1/nil rather than true/false: WoW 3.3.5a unit predicates return 1 or
+        // nil, and addons test `UnitExists("target") == 1` (e.g. ElvUI).
+        lua_pushnumber(L, 1);
     } else {
         // Party members in other zones don't have entities but still "exist"
         auto* gh = getGameHandler(L);
@@ -202,7 +204,8 @@ static int lua_UnitExists(lua_State* L) {
         bool exists = false;
         if (guid != 0)
             for (const auto& m : gh->getPartyData().members) exists = exists || m.guid == guid;
-        lua_pushboolean(L, exists);
+        if (exists) lua_pushnumber(L, 1);
+        else lua_pushnil(L);
     }
     return 1;
 }
@@ -404,17 +407,15 @@ static int lua_UnitIsTapped(lua_State* L) {
     return 1;
 }
 
-// UnitIsTappedByPlayer(unit) - true if tapped by the local player (can loot)
+// UnitIsTappedByPlayer(unit) - true if tapped by the local player
 static int lua_UnitIsTappedByPlayer(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "target");
     auto* unit = resolveUnit(L, uid);
     if (!unit) { return luaReturnFalse(L); }
-    uint32_t df = unit->getDynamicFlags();
-    // Tapped by player: has TAPPED flag but also LOOTABLE or TAPPED_BY_ALL
-    bool tapped = (df & 0x0004) != 0;
-    bool lootable = (df & 0x0001) != 0;
-    bool sharedTag = (df & 0x0008) != 0;
-    lua_pushboolean(L, tapped && (lootable || sharedTag));
+    // UNIT_DYNFLAG_TAPPED_BY_PLAYER (0x0008) is set while the mob is alive as
+    // well as after it dies; requiring LOOTABLE (0x0001) reported false for
+    // every living mob tagged by the player.
+    lua_pushboolean(L, (unit->getDynamicFlags() & game::UNIT_DYNFLAG_TAPPED_BY_PLAYER) != 0);
     return 1;
 }
 
@@ -2227,7 +2228,9 @@ static game::Unit* unitAskedAbout(lua_State* L) {
 static int lua_UnitIsFriend(lua_State* L) {
     auto* gh = getGameHandler(L);
     auto* unit = unitAskedAbout(L);
-    lua_pushboolean(L, gh && unit && isFriendlyUnit(gh, *unit));
+    // 1/nil rather than true/false: ElvUI's oUF_AuraBars compares `== 1`.
+    if (gh && unit && isFriendlyUnit(gh, *unit)) lua_pushnumber(L, 1);
+    else lua_pushnil(L);
     return 1;
 }
 
@@ -2942,10 +2945,16 @@ void registerUnitLuaAPI(lua_State* L) {
             const int statIndex   = static_cast<int>(luaL_checknumber(L, 2));
             const auto* sb = gh ? gh->getBgScoreboard() : nullptr;
             double value = 0.0;
-            if (sb && playerIndex >= 1 && playerIndex <= static_cast<int>(sb->players.size())) {
-                const auto& stats = sb->players[static_cast<size_t>(playerIndex - 1)].bgStats;
-                if (statIndex >= 1 && statIndex <= static_cast<int>(stats.size()))
-                    value = static_cast<double>(stats[static_cast<size_t>(statIndex - 1)].second);
+            if (sb && playerIndex >= 1) {
+                // Use the same filtered/sorted row order as GetNumBattlefieldScores
+                // and GetBattlefieldScore so objective columns stay aligned with
+                // each player after sorting or picking a faction tab.
+                const auto rows = filteredBgScores(*sb);
+                if (playerIndex <= static_cast<int>(rows.size())) {
+                    const auto& stats = rows[static_cast<size_t>(playerIndex - 1)]->bgStats;
+                    if (statIndex >= 1 && statIndex <= static_cast<int>(stats.size()))
+                        value = static_cast<double>(stats[static_cast<size_t>(statIndex - 1)].second);
+                }
             }
             lua_pushnumber(L, value);
             return 1;
@@ -3248,7 +3257,9 @@ void registerUnitLuaAPI(lua_State* L) {
                 case ONE_HAND:   fits = (slot == 16 || slot == 17); break;
                 case MAIN_HAND: case TWO_HAND: fits = (slot == 16); break;
                 case SHIELD: case OFF_HAND: case HOLDABLE: fits = (slot == 17); break;
-                case RANGED_BOW: case RANGED_GUN: case THROWN: fits = (slot == 18); break;
+                case RANGED_BOW: case RANGED_GUN: case THROWN:
+                case 28:  // INVTYPE_RELIC (libram, idol, totem, sigil)
+                    fits = (slot == 18); break;
                 case TABARD:     fits = (slot == 19); break;
                 default:         fits = false; break;
             }

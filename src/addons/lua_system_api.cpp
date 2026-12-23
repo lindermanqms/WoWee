@@ -1441,7 +1441,10 @@ static int lua_GetCVarBool(lua_State* L) {
     const char* v = lua_tostring(L, -1);
     const bool on = v && *v && std::string(v) != "0";
     lua_pop(L, 1);
-    lua_pushboolean(L, on);
+    // 1/nil rather than true/false: WoW 3.3.5a returns 1 or nil, and ElvUI's
+    // DebugTools compares `GetCVarBool("scriptErrors") == 1` and `~= 1`.
+    if (on) lua_pushnumber(L, 1);
+    else lua_pushnil(L);
     return 1;
 }
 
@@ -5096,8 +5099,10 @@ static int lua_GetCVarMax(lua_State* L) {
 // usable: the audio options page reads the microphone level from an OnUpdate,
 // so one absent global there raises every frame the page is open.
 static int lua_IsVoiceChatAllowedByServer(lua_State* L) { lua_pushboolean(L, 0); return 1; }
-static int lua_VoiceChat_IsRecordingLoopbackSound(lua_State* L) { lua_pushboolean(L, 0); return 1; }
-static int lua_VoiceChat_IsPlayingLoopbackSound(lua_State* L) { lua_pushboolean(L, 0); return 1; }
+// audiooptionspanels.lua:639,665 compare both against 0 (`== 0`), and false == 0
+// is false in Lua 5.1.
+static int lua_VoiceChat_IsRecordingLoopbackSound(lua_State* L) { lua_pushnumber(L, 0); return 1; }
+static int lua_VoiceChat_IsPlayingLoopbackSound(lua_State* L) { lua_pushnumber(L, 0); return 1; }
 static int lua_VoiceChat_GetCurrentMicrophoneSignalLevel(lua_State* L) { lua_pushnumber(L, 0); return 1; }
 
 // GetVoiceSessionInfo(i) → name, active

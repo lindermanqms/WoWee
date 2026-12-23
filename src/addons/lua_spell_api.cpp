@@ -812,8 +812,9 @@ static int lua_GetSpellBookItemName(lua_State* L) {
         if (idx <= static_cast<int>(tab.spellIds.size())) {
             uint32_t spellId = tab.spellIds[idx - 1];
             const std::string& name = gh->getSpellName(spellId);
+            const std::string& rank = gh->getSpellRank(spellId);
             lua_pushstring(L, name.empty() ? "Unknown" : name.c_str());
-            lua_pushstring(L, ""); // subName/rank
+            lua_pushstring(L, rank.c_str()); // subName/rank
             return 2;
         }
         idx -= static_cast<int>(tab.spellIds.size());
@@ -841,8 +842,9 @@ static int lua_GetSpellName(lua_State* L) {
     const uint32_t id = spellIdForCall(L, gh);
     if (id == 0) { return luaReturnNil(L); }
     const std::string& name = gh->getSpellName(id);
+    const std::string& rank = gh->getSpellRank(id);
     lua_pushstring(L, name.empty() ? "Unknown" : name.c_str());
-    lua_pushstring(L, "");
+    lua_pushstring(L, rank.c_str());
     return 2;
 }
 
@@ -1323,13 +1325,7 @@ static int lua_IsUsableSpell(lua_State* L) {
     } else if (lua_isstring(L, 1)) {
         const char* name = lua_tostring(L, 1);
         if (!name || !*name) { lua_pushboolean(L, 0); lua_pushboolean(L, 0); return 2; }
-        std::string nameLow(name);
-        toLowerInPlace(nameLow);
-        for (uint32_t sid : gh->getKnownSpells()) {
-            std::string sn = gh->getSpellName(sid);
-            toLowerInPlace(sn);
-            if (sn == nameLow) { spellId = sid; break; }
-        }
+        spellId = highestKnownRankByName(gh, name);
     }
 
     if (spellId == 0 || !gh->getKnownSpells().count(spellId)) {
@@ -1338,22 +1334,21 @@ static int lua_IsUsableSpell(lua_State* L) {
         return 2;
     }
 
-    float cd = gh->getSpellCooldown(spellId);
-    bool onCooldown = (cd > 0.1f);
+    // Cooldown does not make a spell unusable in WoW 3.3.5a (same rule as
+    // IsUsableAction): the sweep from GetSpellCooldown shows the wait, while
+    // IsUsableSpell reports power/requirements only.
     bool noMana = false;
-    if (!onCooldown) {
-        auto spellData = gh->getSpellData(spellId);
-        if (spellData.manaCost > 0) {
-            auto playerEntity = gh->getEntityManager().getEntity(gh->getPlayerGuid());
-            if (playerEntity) {
-                auto* unit = dynamic_cast<game::Unit*>(playerEntity.get());
-                if (unit && unit->getPowerByType(spellData.powerType) < spellData.manaCost) {
-                    noMana = true;
-                }
+    auto spellData = gh->getSpellData(spellId);
+    if (spellData.manaCost > 0) {
+        auto playerEntity = gh->getEntityManager().getEntity(gh->getPlayerGuid());
+        if (playerEntity) {
+            auto* unit = dynamic_cast<game::Unit*>(playerEntity.get());
+            if (unit && unit->getPowerByType(spellData.powerType) < spellData.manaCost) {
+                noMana = true;
             }
         }
     }
-    lua_pushboolean(L, (onCooldown || noMana) ? 0 : 1);
+    lua_pushboolean(L, noMana ? 0 : 1);
     lua_pushboolean(L, noMana ? 1 : 0);
     return 2;
 }
@@ -1472,9 +1467,16 @@ void registerSpellLuaAPI(lua_State* L) {
         }},
                 {"IsAutoRepeatSpell", [](lua_State* L) -> int {
             auto* gh = getGameHandler(L);
-            const char* name = luaL_optstring(L, 1, "");
             const uint32_t active = gh ? gh->getAutoRepeatSpellId() : 0;
-            lua_pushboolean(L, active != 0 && gh->getSpellName(active) == name);
+            if (active == 0) { lua_pushboolean(L, 0); return 1; }
+            if (lua_isstring(L, 1) && !lua_isnumber(L, 1)) {
+                const char* name = lua_tostring(L, 1);
+                lua_pushboolean(L, name && gh->getSpellName(active) == name);
+                return 1;
+            }
+            // Also accept (spellBookSlot, bookType) and spellId (used by
+            // LibActionButton-1.0: IsAutoRepeatSpell(slot, "spell")).
+            lua_pushboolean(L, spellIdForCall(L, gh) == active);
             return 1;
         }},
                 {"CastShapeshiftForm", [](lua_State* L) -> int {
