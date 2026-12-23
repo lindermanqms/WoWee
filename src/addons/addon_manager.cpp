@@ -1748,8 +1748,16 @@ void AddonManager::saveAllSavedVariables() {
     }
 }
 
-bool AddonManager::unloadAll() {
+void AddonManager::sayGoodbyeAndSave() {
+    // Addons trim their settings on this event - AceDB drops everything still
+    // at its default - so it comes right before the save and never while the
+    // interface has any life left in it.
+    if (addonsLoaded_) luaEngine_.fireEvent("PLAYER_LOGOUT");
     saveAllSavedVariables();
+}
+
+bool AddonManager::unloadAll() {
+    sayGoodbyeAndSave();
     addons_.clear();
     lodAddons_.clear();
     lodLoaded_.clear();
@@ -1787,7 +1795,7 @@ bool AddonManager::reload() {
 }
 
 void AddonManager::shutdown() {
-    saveAllSavedVariables();
+    sayGoodbyeAndSave();
     addons_.clear();
     luaEngine_.shutdown();
 }
