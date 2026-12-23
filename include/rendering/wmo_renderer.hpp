@@ -666,6 +666,8 @@ private:
         // rather than the decode, which the worker already did.
         size_t nextTextureIndex = 0;
         size_t nextGroupIndex = 0;
+        /// Next uploaded group to build merged batches for, spread the same way.
+        size_t nextMergeIndex = 0;
         uint32_t loadedGroups = 0;
 
         [[nodiscard]] uint32_t getTotalTriangles() const {
