@@ -575,7 +575,7 @@ TEST_CASE("A Font element becomes a font object", "[framexml][emit]") {
         "<FontHeight><AbsValue val=\"10\"/></FontHeight>"
         "<Color r=\"1\" g=\"0.8\" b=\"0\"/>"
         "</Font>"
-        "<Font name=\"Derived\" inherits=\"Base\" virtual=\"true\">"
+        "<Font name=\"Derived\" inherits=\"Base\" justifyH=\"RIGHT\" spacing=\"1.5\" virtual=\"true\">"
         "<FontHeight><AbsValue val=\"16\"/></FontHeight>"
         "</Font>"
         "</Ui>");
@@ -583,9 +583,13 @@ TEST_CASE("A Font element becomes a font object", "[framexml][emit]") {
 
     REQUIRE(has(r.lua, "Base.height = 10"));
     REQUIRE(has(r.lua, "Base.r = 1"));
-    // Copied first, so the height stated here wins over the inherited one.
-    REQUIRE(has(r.lua, "for k, v in pairs(base) do Derived[k] = v end"));
-    REQUIRE(r.lua.find("pairs(base) do Derived") < r.lua.find("Derived.height = 16"));
+    REQUIRE(has(r.lua, "Derived = CreateFont(\"Derived\")"));
+    REQUIRE(has(r.lua, "Derived.spacing = 1.500000"));
+    REQUIRE(has(r.lua, "__WoweeFontMade(\"Base\", nil, {height = true, font = true, textColor = true, })"));
+    const auto made = r.lua.find(
+        "__WoweeFontMade(\"Derived\", \"Base\", {height = true, justifyH = true, spacing = true, })");
+    REQUIRE(made != std::string::npos);
+    REQUIRE(r.lua.find("Derived.height = 16") < made);
     // A font object is not a frame.
     REQUIRE_FALSE(has(r.lua, "CreateFrame(\"Font\""));
 }

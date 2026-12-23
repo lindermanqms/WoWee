@@ -16,7 +16,6 @@ local fontString = getmetatable(frame:CreateFontString()).__index
 local groupObject = frame:CreateAnimationGroup()
 local group = getmetatable(groupObject).__index
 local anim = getmetatable(groupObject:CreateAnimation('Alpha')).__index
-local font = __WoweeFontMT.__index
 
 local function add(class, name, fn)
     if rawget(class, name) == nil then class[name] = fn end
@@ -84,8 +83,6 @@ remember(mt, 'SetReverse', 'GetReverse', nil)
 remember(mt, 'SetDrawEdge', 'GetDrawEdge', nil)
 
 -- Edit boxes and message frames
-remember(mt, 'SetShadowColor', 'GetShadowColor', 0, 0, 0, 0)
-remember(mt, 'SetShadowOffset', 'GetShadowOffset', 0, 0)
 remember(mt, 'SetJustifyH', 'GetJustifyH', 'LEFT')
 remember(mt, 'SetJustifyV', 'GetJustifyV', 'MIDDLE')
 remember(mt, 'SetAutoFocus', 'IsAutoFocus', 1)
@@ -179,8 +176,6 @@ texture.SetRotation = function(self, angle)
     self:SetTexCoord(ax, ay, bx, by, cx, cy, corner(1, 1))
 end
 add(texture, 'IsDesaturated', function(self) return rawget(self, '__desaturated') end)
-add(fontString, 'GetShadowColor', function() return 0, 0, 0, 1 end)
-add(fontString, 'GetShadowOffset', function() return 0, 0 end)
 add(fontString, 'CanNonSpaceWrap', function() return 1 end)
 add(fontString, 'SetMultilineIndent', function() end)
 
@@ -248,27 +243,6 @@ add(anim, 'GetRadians', function(self) return math.rad(self.degrees or 0) end)
 add(anim, 'SetRadians', function(self, r) self:SetDegrees(math.deg(r)) end)
 add(anim, 'GetScale', function(self) return self.scaleX or 1, self.scaleY or 1 end)
 remember(anim, 'SetMaxFramerate', 'GetMaxFramerate', 0)
-
--- Font objects
-add(font, 'SetShadowColor', function(self, r, g, b, a) self.shadow = {r, g, b, a or 1} end)
-add(font, 'SetShadowOffset', function(self, x, y) self.shadowX, self.shadowY = x, y end)
-add(font, 'SetSpacing', function(self, s) self.spacing = s end)
-add(font, 'SetJustifyH', function(self, j) self.justifyH = j end)
-add(font, 'SetJustifyV', function(self, j) self.justifyV = j end)
-add(font, 'SetAlpha', function(self, a) self.a = a end)
-add(font, 'GetAlpha', function(self) return self.a or 1 end)
-add(font, 'GetName', function(self) return self.name end)
-add(font, 'IsObjectType', function(_, t) return t == 'Font' end)
-add(font, 'CopyFontObject', function(self, other)
-    if type(other) == 'string' then other = _G[other] end
-    for k, v in pairs(other or {}) do if k ~= 'name' then self[k] = v end end
-end)
-add(font, 'SetFontObject', font.CopyFontObject)
-function CreateFont(name)
-    local object = setmetatable({name = name, height = 12, r = 1, g = 1, b = 1, a = 1}, __WoweeFontMT)
-    if name then _G[name] = object end
-    return object
-end
 
 -- RestrictedFrames stands a second table in for a frame, {[0] = frame[0],
 -- [1] = frame}, and calls methods on it. The client finds the frame through [0];

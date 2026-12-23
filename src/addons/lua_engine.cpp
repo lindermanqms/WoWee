@@ -1,4 +1,5 @@
 #include "addons/lua_engine.hpp"
+#include "addons/addon_lua_snippets.hpp"
 #include "addons/widget_gaps_lua.hpp"
 #include "addons/secure_cmd_options.hpp"
 #include "ui/link_hit.hpp"
@@ -3676,7 +3677,10 @@ int lua_Region_IsVisible(lua_State* L) {
     return 1;
 }
 int lua_Region_SetAlpha(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) w->alpha = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+    if (auto* w = widgetOf(L, 1)) {
+        w->alpha = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+        w->ownFontAlpha = true;
+    }
     return 0;
 }
 int lua_Region_GetAlpha(lua_State* L) {
@@ -3888,11 +3892,17 @@ int lua_FontString_GetText(lua_State* L) {
     return 1;
 }
 int lua_FontString_SetJustifyH(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) w->justifyH = luaL_optstring(L, 2, "CENTER");
+    if (auto* w = widgetOf(L, 1)) {
+        w->justifyH = luaL_optstring(L, 2, "CENTER");
+        w->ownFontJustifyH = true;
+    }
     return 0;
 }
 int lua_FontString_SetJustifyV(lua_State* L) {
-    if (auto* w = widgetOf(L, 1)) w->justifyV = luaL_optstring(L, 2, "MIDDLE");
+    if (auto* w = widgetOf(L, 1)) {
+        w->justifyV = luaL_optstring(L, 2, "MIDDLE");
+        w->ownFontJustifyV = true;
+    }
     return 0;
 }
 int lua_FontString_GetJustifyV(lua_State* L) {
@@ -3970,6 +3980,7 @@ int lua_FontString_SetTextColor(lua_State* L) {
         w->color[1] = static_cast<float>(luaL_optnumber(L, 3, 1.0));
         w->color[2] = static_cast<float>(luaL_optnumber(L, 4, 1.0));
         w->color[3] = static_cast<float>(alphaArg(L, 5));
+        w->ownFontColor = true;
     }
     return 0;
 }
@@ -4002,45 +4013,83 @@ int lua_FontString_SetFont(lua_State* L) {
     return 0;
 }
 
-/// __WoweeRefont(names) - the font objects named, as a set, have changed face
-/// or size: every text still following one takes it up again. An interface
-/// restyles the whole game by changing forty font objects, and with each text
-/// holding a copy only what it made itself afterwards changed.
+struct FontSettings {
+    std::string face, outline, justifyH, justifyV;
+    float height, spacing, alpha;
+    float color[4], shadowColor[4], shadowX, shadowY;
+    bool hasShadow;
+
+    explicit FontSettings(lua_State* L) {
+        const auto number = [L](const char* key, float fallback) {
+            lua_getfield(L, -1, key);
+            const float value = lua_isnumber(L, -1)
+                ? static_cast<float>(lua_tonumber(L, -1)) : fallback;
+            lua_pop(L, 1);
+            return value;
+        };
+        const auto string = [L](const char* key, const char* fallback) {
+            lua_getfield(L, -1, key);
+            std::string value = lua_isstring(L, -1) ? lua_tostring(L, -1) : fallback;
+            lua_pop(L, 1);
+            return value;
+        };
+        face = string("font", "");
+        outline = outlineFromFlags(string("outline", ""));
+        height = number("height", 12.0f);
+        spacing = number("spacing", 0.0f);
+        justifyH = string("justifyH", "CENTER");
+        justifyV = string("justifyV", "MIDDLE");
+        alpha = number("alpha", 1.0f);
+        const char* colorKeys[] = {"r", "g", "b", "a"};
+        const char* shadowKeys[] = {"shadowR", "shadowG", "shadowB", "shadowA"};
+        for (int i = 0; i < 4; ++i) {
+            color[i] = number(colorKeys[i], 1.0f);
+            shadowColor[i] = number(shadowKeys[i], i == 3 ? 1.0f : 0.0f);
+        }
+        shadowX = number("shadowX", 0.0f);
+        shadowY = number("shadowY", 0.0f);
+        hasShadow = shadowX != 0.0f || shadowY != 0.0f;
+    }
+
+    void apply(wowee::ui::Widget& w) const {
+        if (!w.ownFontFace) w.fontFace = face;
+        if (!w.ownFontHeight && height > 0.0f) w.fontHeight = height;
+        if (!w.ownFontOutline) w.fontOutline = outline;
+        if (!w.ownFontSpacing) w.lineSpacing = spacing;
+        if (!w.ownFontJustifyH) w.justifyH = justifyH;
+        if (!w.ownFontJustifyV) w.justifyV = justifyV;
+        if (!w.ownFontAlpha) w.alpha = alpha;
+        if (!w.ownFontColor) std::copy_n(color, 4, w.color);
+        if (!w.ownFontShadowColor) std::copy_n(shadowColor, 4, w.shadowColor);
+        if (!w.ownFontShadowOffset) {
+            w.hasShadow = hasShadow;
+            w.shadowX = shadowX;
+            w.shadowY = shadowY;
+        }
+    }
+};
+
+/// Refresh all text following any font object in the changed set.
 int lua_wowee_refont(lua_State* L) {
     auto* tree = wowee::addons::getWidgetTree(L);
     if (!tree || !lua_istable(L, 1)) return 0;
-    struct Settings { std::string face, outline; float height = 0.0f; };
-    std::unordered_map<std::string, Settings> changed;
+    std::unordered_map<std::string, FontSettings> changed;
     lua_pushnil(L);
     while (lua_next(L, 1) != 0) {
-        lua_pop(L, 1);
-        if (lua_type(L, -1) != LUA_TSTRING) continue;
-        lua_pushvalue(L, -1);
-        lua_rawget(L, LUA_GLOBALSINDEX);
-        if (lua_istable(L, -1)) {
-            Settings& s = changed[lua_tostring(L, -2)];
-            lua_getfield(L, -1, "font");
-            if (lua_isstring(L, -1)) s.face = lua_tostring(L, -1);
-            lua_pop(L, 1);
-            lua_getfield(L, -1, "outline");
-            if (lua_isstring(L, -1)) s.outline = outlineFromFlags(lua_tostring(L, -1));
-            lua_pop(L, 1);
-            lua_getfield(L, -1, "height");
-            if (lua_isnumber(L, -1)) s.height = static_cast<float>(lua_tonumber(L, -1));
-            lua_pop(L, 1);
-        }
+        if (lua_type(L, -2) == LUA_TSTRING && lua_istable(L, -1))
+            changed.try_emplace(lua_tostring(L, -2), L);
         lua_pop(L, 1);
     }
+    bool updated = false;
     for (uint32_t id = 1; id < tree->size(); ++id) {
-        wowee::ui::Widget* w = tree->get(id);
+        auto* w = tree->get(id);
         if (!w || w->fontObjectName.empty()) continue;
-        const auto it = changed.find(w->fontObjectName);
-        if (it == changed.end()) continue;
-        if (!w->ownFontFace && !it->second.face.empty()) w->fontFace = it->second.face;
-        if (!w->ownFontHeight && it->second.height > 0.0f) w->fontHeight = it->second.height;
-        if (!w->ownFontOutline) w->fontOutline = it->second.outline;
+        if (const auto it = changed.find(w->fontObjectName); it != changed.end()) {
+            it->second.apply(*w);
+            updated = true;
+        }
     }
-    tree->markLayoutDirty();
+    if (updated) tree->markLayoutDirty();
     return 0;
 }
 
@@ -4083,93 +4132,57 @@ int lua_FontString_GetSpacing(lua_State* L) {
 }
 
 int lua_FontString_SetSpacing(lua_State* L) {
-    if (auto* w = widgetOf(L, 1))
+    if (auto* w = widgetOf(L, 1)) {
         w->lineSpacing = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        w->ownFontSpacing = true;
+    }
     return 0;
 }
 
-/// SetFontObject(obj) where obj is one of the shared font objects, which carry
-/// a height and a colour. FrameXML reaches for these more than three thousand
-/// times, so a FontString that ignores them is the wrong size and colour nearly
-/// everywhere.
-/// Read a font object - a table, or the name of one - onto a widget.
-///
-/// Shared because a button says the same thing a different way: a font string
-/// has SetFontObject, a button has SetNormalFontObject and the font belongs to
-/// the font string it holds.
+/// Attach a font object to a text region or a button's label.
 static void applyFontObject(lua_State* L, int fontIndex, wowee::ui::Widget* w) {
     if (!w) return;
-    if (lua_isstring(L, fontIndex)) {       // by name
-        // Remembered, not only unpacked. GetFontObject has to hand the object
-        // back, and the fields copied out of it cannot be reassembled into the
-        // one it came from. A name covers the path that matters: every
-        // `inherits="GameFontNormal"` in the XML emits SetFontObject with the
-        // name as a string.
+    if (lua_type(L, fontIndex) == LUA_TSTRING) {
         w->fontObjectName = lua_tostring(L, fontIndex);
-        lua_getglobal(L, lua_tostring(L, fontIndex));
-    } else {
         lua_pushvalue(L, fontIndex);
-        if (lua_istable(L, -1)) {
-            lua_getfield(L, -1, "__name");
-            w->fontObjectName = lua_isstring(L, -1) ? lua_tostring(L, -1) : "";
-            lua_pop(L, 1);
-        }
+        lua_rawget(L, LUA_GLOBALSINDEX);
+    } else {
+        w->fontObjectName.clear();
+        lua_pushvalue(L, fontIndex);
     }
-    w->ownFontFace = w->ownFontHeight = w->ownFontOutline = false;
     if (lua_istable(L, -1)) {
-        lua_getfield(L, -1, "height");
-        if (lua_isnumber(L, -1)) w->fontHeight = static_cast<float>(lua_tonumber(L, -1));
+        lua_getfield(L, -1, "__name");
+        if (lua_isstring(L, -1)) w->fontObjectName = lua_tostring(L, -1);
         lua_pop(L, 1);
-        // Which typeface, not only how big. FrameXML sets its headings in
-        // MORPHEUS and its damage numbers in SKURRI, and a font object is
-        // where it says so.
-        lua_getfield(L, -1, "font");
-        if (lua_isstring(L, -1)) w->fontFace = lua_tostring(L, -1);
-        lua_pop(L, 1);
-        lua_getfield(L, -1, "outline");
-        if (lua_isstring(L, -1)) w->fontOutline = outlineFromFlags(lua_tostring(L, -1));
-        lua_pop(L, 1);
-        // Which way it sits in its box. A font object carries this and it was
-        // being read off the object by nothing, so GameFontNormalLeft and
-        // GameFontNormal drew identically.
-        lua_getfield(L, -1, "justifyH");
-        if (lua_isstring(L, -1)) w->justifyH = lua_tostring(L, -1);
-        lua_pop(L, 1);
-        lua_getfield(L, -1, "justifyV");
-        if (lua_isstring(L, -1)) w->justifyV = lua_tostring(L, -1);
-        lua_pop(L, 1);
-        const char* keys[4] = {"r", "g", "b", "a"};
-        for (int i = 0; i < 4; ++i) {
-            lua_getfield(L, -1, keys[i]);
-            if (lua_isnumber(L, -1)) w->color[i] = static_cast<float>(lua_tonumber(L, -1));
-            lua_pop(L, 1);
-        }
-        lua_getfield(L, -1, "shadowX");
-        if (lua_isnumber(L, -1)) {
-            w->hasShadow = true;
-            w->shadowX = static_cast<float>(lua_tonumber(L, -1));
-        }
-        lua_pop(L, 1);
-        lua_getfield(L, -1, "shadowY");
-        if (lua_isnumber(L, -1)) w->shadowY = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        const char* skeys[4] = {"shadowR", "shadowG", "shadowB", "shadowA"};
-        for (int i = 0; i < 4; ++i) {
-            lua_getfield(L, -1, skeys[i]);
-            if (lua_isnumber(L, -1)) {
-                w->shadowColor[i] = static_cast<float>(lua_tonumber(L, -1));
-            }
-            lua_pop(L, 1);
-        }
+        w->ownFontFace = w->ownFontHeight = w->ownFontOutline = false;
+        w->ownFontColor = w->ownFontShadowColor = w->ownFontShadowOffset = false;
+        w->ownFontSpacing = w->ownFontJustifyH = w->ownFontJustifyV = false;
+        FontSettings(L).apply(*w);
+        if (auto* tree = wowee::addons::getWidgetTree(L)) tree->markLayoutDirty();
     }
     lua_pop(L, 1);
 }
 
+int lua_FontString_GetShadowOffset(lua_State* L) {
+    const auto* w = widgetOf(L, 1);
+    lua_pushnumber(L, w && w->hasShadow ? w->shadowX : 0.0f);
+    lua_pushnumber(L, w && w->hasShadow ? w->shadowY : 0.0f);
+    return 2;
+}
+
+int lua_FontString_GetShadowColor(lua_State* L) {
+    const auto* w = widgetOf(L, 1);
+    for (int i = 0; i < 4; ++i)
+        lua_pushnumber(L, w ? w->shadowColor[i] : (i == 3 ? 1.0f : 0.0f));
+    return 4;
+}
+
 int lua_FontString_SetShadowOffset(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        w->hasShadow = true;
+        w->ownFontShadowOffset = true;
         w->shadowX = static_cast<float>(luaL_optnumber(L, 2, 1.0));
         w->shadowY = static_cast<float>(luaL_optnumber(L, 3, -1.0));
+        w->hasShadow = w->shadowX != 0.0f || w->shadowY != 0.0f;
     }
     return 0;
 }
@@ -4179,6 +4192,7 @@ int lua_FontString_SetShadowColor(lua_State* L) {
         w->shadowColor[1] = static_cast<float>(luaL_optnumber(L, 3, 0.0));
         w->shadowColor[2] = static_cast<float>(luaL_optnumber(L, 4, 0.0));
         w->shadowColor[3] = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+        w->ownFontShadowColor = true;
     }
     return 0;
 }
@@ -4425,6 +4439,8 @@ void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
         set("SetFontObject", lua_FontString_SetFontObject);
         set("SetShadowOffset", lua_FontString_SetShadowOffset);
         set("SetShadowColor", lua_FontString_SetShadowColor);
+        set("GetShadowOffset", lua_FontString_GetShadowOffset);
+        set("GetShadowColor", lua_FontString_GetShadowColor);
         // How a long line breaks, which is a font string's own question and
         // was answerable only through the frame metatable. A region keeps its
         // methods on itself, so a string made by CreateFontString - which is
@@ -6588,6 +6604,10 @@ void LuaEngine::registerCoreAPI() {
         {"SetTextHeight",         lua_FontString_SetTextHeight},
         {"SetShadowOffset",       lua_FontString_SetShadowOffset},
         {"SetShadowColor",        lua_FontString_SetShadowColor},
+        {"GetShadowOffset",       lua_FontString_GetShadowOffset},
+        {"GetShadowColor",        lua_FontString_GetShadowColor},
+        {"SetSpacing",            lua_FontString_SetSpacing},
+        {"GetSpacing",            lua_FontString_GetSpacing},
         {"SetJustifyH",           lua_FontString_SetJustifyH},
         {"SetJustifyV",           lua_FontString_SetJustifyV},
         {"SetTextFontObject",     lua_Frame_SetNormalFontObject},
@@ -9259,108 +9279,9 @@ void LuaEngine::registerCoreAPI() {
     );
 
     // UISpecialFrames: frames in this list close on Escape key
+    bootstrap("UISpecialFrames = {}");
+    bootstrap(kFontObjectsLua);
     bootstrap(
-        "UISpecialFrames = {}\n"
-        // Shared font objects, carrying the height and colour a FontString takes
-        // from them. They were empty tables, so inheriting one changed nothing
-        // and every label came out the same size in the same colour - and
-        // FrameXML inherits one more than three thousand times.
-        //
-        // The colours are Blizzard's: normal is the familiar gold, highlight is
-        // white, disabled grey, and the quest fonts near-black on parchment.
-        // ...and carrying the methods a font object answers, because FrameXML
-        // asks a font object questions rather than reading its fields. The
-        // options panels do it on every control they enable:
-        //
-        //     local fontObject = text:GetFontObject()
-        //     text:SetTextColor(fontObject:GetTextColor())
-        //
-        // A bare table has no GetTextColor, so that indexes nil and the enable
-        // path raises - for every checkbox, slider and dropdown in the options
-        // panels, which is where a control most needs to come back to life.
-        "local fontKids = {}\n"
-        "local function spreadFont(name, base, changed)\n"
-        "    changed[name] = true\n"
-        "    for child in pairs(fontKids[name] or {}) do\n"
-        "        local o = rawget(_G, child)\n"
-        "        if type(o) == 'table' and o.__parent == name and not changed[child] then\n"
-        "            local own = o.__own\n"
-        "            if not own.font then o.font = base.font end\n"
-        "            if not own.height then o.height = base.height end\n"
-        "            if not own.outline then o.outline = base.outline end\n"
-        "            spreadFont(child, o, changed)\n"
-        "        end\n"
-        "    end\n"
-        "    return changed\n"
-        "end\n"
-        // Told by the emitter as each <Font> is made: whose settings it was
-        // built from, and which of them it then states itself.
-        "function __WoweeFontMade(name, parent, own)\n"
-        "    local o = _G[name]\n"
-        "    o.__name, o.__parent, o.__own = name, parent, own\n"
-        "    if parent then\n"
-        "        fontKids[parent] = fontKids[parent] or {}\n"
-        "        fontKids[parent][name] = true\n"
-        "    end\n"
-        "end\n"
-        "local fontMT = { __index = {\n"
-        "    GetTextColor = function(self) return self.r, self.g, self.b, self.a end,\n"
-        "    SetTextColor = function(self, r, g, b, a)\n"
-        "        self.r, self.g, self.b, self.a = r, g, b, a or 1\n"
-        "    end,\n"
-        "    GetFont = function(self)\n"
-        "        return self.font or 'Fonts\\\\FRIZQT__.TTF', self.height, self.outline or ''\n"
-        "    end,\n"
-        "    SetFont = function(self, f, h, flags)\n"
-        "        self.font, self.height, self.outline = f, h, flags\n"
-        "        self.__own = { font = true, height = true, outline = true }\n"
-        "        if self.__name then __WoweeRefont(spreadFont(self.__name, self, {})) end\n"
-        "    end,\n"
-        "    GetFontHeight = function(self) return self.height end,\n"
-        "    GetShadowColor = function(self) return 0, 0, 0, 1 end,\n"
-        "    GetShadowOffset = function(self) return 0, 0 end,\n"
-        "    GetSpacing = function(self) return 0 end,\n"
-        "    GetJustifyH = function(self) return self.justifyH or 'LEFT' end,\n"
-        "    GetJustifyV = function(self) return self.justifyV or 'MIDDLE' end,\n"
-        "    GetObjectType = function(self) return 'Font' end,\n"
-        // A font object is its own font object, which is what SetFontObject
-        // being handed one relies on.
-        "    GetFontObject = function(self) return self end,\n"
-        "} }\n"
-        // Exposed, because the emitter has to put it back. A <Font> in the
-        // interface with inherits= is built as a fresh table copying the base's
-        // fields, and pairs() carries no metatable - so fontstyles.xml
-        // redefining GameFontNormal replaced the object below with one that
-        // answers no methods at all, and every fontObject:GetTextColor() in the
-        // options panels raised on a table with nothing behind it.
-        "__WoweeFontMT = fontMT\n"
-        "local function font(h, r, g, b)\n"
-        "    return setmetatable({ height = h, r = r, g = g, b = b, a = 1 }, fontMT)\n"
-        "end\n"
-        "GameFontNormal            = font(12, 1.00, 0.82, 0.00)\n"
-        "GameFontNormalSmall       = font(10, 1.00, 0.82, 0.00)\n"
-        "GameFontNormalLarge       = font(16, 1.00, 0.82, 0.00)\n"
-        "GameFontNormalHuge        = font(20, 1.00, 0.82, 0.00)\n"
-        "GameFontHighlight         = font(12, 1.00, 1.00, 1.00)\n"
-        "GameFontHighlightSmall    = font(10, 1.00, 1.00, 1.00)\n"
-        "GameFontHighlightLarge    = font(16, 1.00, 1.00, 1.00)\n"
-        "GameFontDisable           = font(12, 0.50, 0.50, 0.50)\n"
-        "GameFontDisableSmall      = font(10, 0.50, 0.50, 0.50)\n"
-        "GameFontDisableLarge      = font(16, 0.50, 0.50, 0.50)\n"
-        "GameFontWhite             = font(12, 1.00, 1.00, 1.00)\n"
-        "GameFontRed               = font(12, 1.00, 0.13, 0.13)\n"
-        "GameFontGreen             = font(12, 0.13, 1.00, 0.13)\n"
-        "NumberFontNormal          = font(12, 1.00, 1.00, 1.00)\n"
-        "NumberFontNormalSmall     = font(10, 1.00, 1.00, 1.00)\n"
-        "NumberFontNormalLarge     = font(16, 1.00, 1.00, 1.00)\n"
-        "ChatFontNormal            = font(12, 1.00, 1.00, 1.00)\n"
-        "SystemFont                = font(12, 1.00, 0.82, 0.00)\n"
-        "SystemFontSmall           = font(10, 1.00, 0.82, 0.00)\n"
-        "QuestFont                 = font(13, 0.18, 0.12, 0.06)\n"
-        "QuestFontNormalSmall      = font(11, 0.18, 0.12, 0.06)\n"
-        "QuestTitleFont            = font(15, 0.00, 0.00, 0.00)\n"
-        "Tooltip_Med               = font(12, 1.00, 1.00, 1.00)\n"
-        "Tooltip_Small             = font(10, 1.00, 1.00, 1.00)\n"
         // InterfaceOptionsFrame: addons register settings panels here
         "InterfaceOptionsFrame = CreateFrame('Frame', 'InterfaceOptionsFrame')\n"
 

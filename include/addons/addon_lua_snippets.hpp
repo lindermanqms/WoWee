@@ -17,6 +17,180 @@
 namespace wowee {
 namespace addons {
 
+inline constexpr const char* kFontObjectsLua = R"LUA(
+local methods = {}
+local fontMT = { __index = methods }
+local fontKids = {}
+local fields = {
+    font = {"font"}, height = {"height"}, outline = {"outline"},
+    textColor = {"r", "g", "b", "a"}, alpha = {"alpha"},
+    shadowColor = {"shadowR", "shadowG", "shadowB", "shadowA"},
+    shadowOffset = {"shadowX", "shadowY"}, spacing = {"spacing"},
+    justifyH = {"justifyH"}, justifyV = {"justifyV"},
+}
+
+local function inheritFont(child, parent)
+    for property, keys in pairs(fields) do
+        if not child.__own[property] then
+            for _, key in ipairs(keys) do child[key] = parent[key] end
+        end
+    end
+end
+
+local function spreadFont(base, changed)
+    changed[base.__name] = base
+    for child in pairs(fontKids[base] or {}) do
+        inheritFont(child, base)
+        spreadFont(child, changed)
+    end
+    return changed
+end
+
+local function refreshFont(font)
+    __WoweeRefont(spreadFont(font, {}))
+end
+
+local function setParent(font, parent)
+    local ancestor = parent
+    while ancestor do
+        if ancestor == font then error("Circular font inheritance", 3) end
+        ancestor = ancestor.__parent
+    end
+    local old = font.__parent
+    if old then fontKids[old][font] = nil end
+    font.__parent = parent
+    if parent then
+        fontKids[parent] = fontKids[parent] or {}
+        fontKids[parent][font] = true
+        inheritFont(font, parent)
+    end
+end
+
+local function resolveFont(font)
+    if type(font) == "string" then font = rawget(_G, font) end
+    if getmetatable(font) ~= fontMT then error("Expected a Font object", 3) end
+    return font
+end
+
+function CreateFont(name)
+    if type(name) ~= "string" or name == "" then error("Expected a font name", 2) end
+    local existing = rawget(_G, name)
+    if existing ~= nil then return resolveFont(existing) end
+    local font = setmetatable({ __name = name, __own = {} }, fontMT)
+    rawset(_G, name, font)
+    return font
+end
+
+function __WoweeFontMade(name, parent, own)
+    local font = rawget(_G, name)
+    font.__own = own
+    setParent(font, parent and CreateFont(parent))
+    refreshFont(font)
+end
+
+function methods:GetName() return self.__name end
+function methods:GetObjectType() return "Font" end
+function methods:IsObjectType(kind) return kind == "Font" end
+function methods:GetFontObject() return self.__parent or self end
+
+function methods:SetFontObject(parent)
+    setParent(self, resolveFont(parent))
+    refreshFont(self)
+end
+
+function methods:CopyFontObject(other)
+    other = resolveFont(other)
+    for property, keys in pairs(fields) do
+        for _, key in ipairs(keys) do self[key] = other[key] end
+        self.__own[property] = true
+    end
+    refreshFont(self)
+end
+
+function methods:GetFont()
+    return self.font or "Fonts\\FRIZQT__.TTF", self:GetFontHeight(), self.outline or ""
+end
+
+function methods:GetFontHeight() return self.height or 12 end
+
+function methods:SetFont(file, height, flags)
+    self.font, self.height, self.outline = file, height, flags or ""
+    self.__own.font, self.__own.height, self.__own.outline = true, true, true
+    refreshFont(self)
+    return true
+end
+
+function methods:GetTextColor() return self.r or 1, self.g or 1, self.b or 1, self.a or 1 end
+
+function methods:SetTextColor(r, g, b, a)
+    self.r, self.g, self.b, self.a = r, g, b, a or 1
+    self.__own.textColor = true
+    refreshFont(self)
+end
+
+function methods:GetShadowColor()
+    return self.shadowR or 0, self.shadowG or 0, self.shadowB or 0, self.shadowA or 1
+end
+
+function methods:SetShadowColor(r, g, b, a)
+    self.shadowR, self.shadowG, self.shadowB, self.shadowA = r, g, b, a or 1
+    self.__own.shadowColor = true
+    refreshFont(self)
+end
+
+function methods:GetShadowOffset() return self.shadowX or 0, self.shadowY or 0 end
+
+function methods:SetShadowOffset(x, y)
+    self.shadowX, self.shadowY = x, y
+    self.__own.shadowOffset = true
+    refreshFont(self)
+end
+
+local function scalar(property, suffix, default)
+    methods["Get" .. suffix] = function(self) return self[property] or default end
+    methods["Set" .. suffix] = function(self, value)
+        self[property] = value
+        self.__own[property] = true
+        refreshFont(self)
+    end
+end
+
+scalar("spacing", "Spacing", 0)
+scalar("justifyH", "JustifyH", "CENTER")
+scalar("justifyV", "JustifyV", "MIDDLE")
+scalar("alpha", "Alpha", 1)
+
+local function builtin(name, height, r, g, b)
+    local font = CreateFont(name)
+    font.height, font.r, font.g, font.b, font.a = height, r, g, b, 1
+end
+
+builtin("GameFontNormal", 12, 1.00, 0.82, 0.00)
+builtin("GameFontNormalSmall", 10, 1.00, 0.82, 0.00)
+builtin("GameFontNormalLarge", 16, 1.00, 0.82, 0.00)
+builtin("GameFontNormalHuge", 20, 1.00, 0.82, 0.00)
+builtin("GameFontHighlight", 12, 1.00, 1.00, 1.00)
+builtin("GameFontHighlightSmall", 10, 1.00, 1.00, 1.00)
+builtin("GameFontHighlightLarge", 16, 1.00, 1.00, 1.00)
+builtin("GameFontDisable", 12, 0.50, 0.50, 0.50)
+builtin("GameFontDisableSmall", 10, 0.50, 0.50, 0.50)
+builtin("GameFontDisableLarge", 16, 0.50, 0.50, 0.50)
+builtin("GameFontWhite", 12, 1.00, 1.00, 1.00)
+builtin("GameFontRed", 12, 1.00, 0.13, 0.13)
+builtin("GameFontGreen", 12, 0.13, 1.00, 0.13)
+builtin("NumberFontNormal", 12, 1.00, 1.00, 1.00)
+builtin("NumberFontNormalSmall", 10, 1.00, 1.00, 1.00)
+builtin("NumberFontNormalLarge", 16, 1.00, 1.00, 1.00)
+builtin("ChatFontNormal", 12, 1.00, 1.00, 1.00)
+builtin("SystemFont", 12, 1.00, 0.82, 0.00)
+builtin("SystemFontSmall", 10, 1.00, 0.82, 0.00)
+builtin("QuestFont", 13, 0.18, 0.12, 0.06)
+builtin("QuestFontNormalSmall", 11, 0.18, 0.12, 0.06)
+builtin("QuestTitleFont", 15, 0.00, 0.00, 0.00)
+builtin("Tooltip_Med", 12, 1.00, 1.00, 1.00)
+builtin("Tooltip_Small", 10, 1.00, 1.00, 1.00)
+)LUA";
+
 // The stock binding editor is load-on-demand. Only its functions/scripts get
 // this environment: addon/profile APIs never change meaning with the selector.
 inline constexpr const char* kBindingDeviceEditor = R"LUA(

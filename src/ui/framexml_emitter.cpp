@@ -310,6 +310,7 @@ struct Emitter {
             if (isTexture) line(var + ":SetBlendMode(" + quote(*mode) + ")");
         }
         emitTextAttr(node, var);
+        if (!isTexture) emitFontShadowAndSpacing(node, var);
         if (const std::string* jv = node.attr("justifyV")) {
             line(var + ":SetJustifyV(" + quote(*jv) + ")");
         }
@@ -546,6 +547,16 @@ struct Emitter {
                  std::to_string(col->attrFloat("b", 1.0f)) + ", " +
                  std::to_string(col->attrFloat("a", 1.0f)) + ")");
         }
+        emitFontShadowAndSpacing(node, var);
+        if (const std::string* j = node.attr("justifyH"))
+            line(var + ":SetJustifyH(" + quote(*j) + ")");
+        if (const std::string* jv = node.attr("justifyV"))
+            line(var + ":SetJustifyV(" + quote(*jv) + ")");
+    }
+
+    void emitFontShadowAndSpacing(const XmlNode& node, const std::string& var) {
+        if (node.attr("spacing"))
+            line(var + ":SetSpacing(" + std::to_string(node.attrFloat("spacing", 0.0f)) + ")");
         if (const XmlNode* sh = node.child("Shadow")) {
             float sx = 1.0f, sy = -1.0f;
             if (const XmlNode* off = sh->child("Offset")) {
@@ -564,10 +575,6 @@ struct Emitter {
                      std::to_string(sc->attrFloat("a", 1.0f)) + ")");
             }
         }
-        if (const std::string* j = node.attr("justifyH"))
-            line(var + ":SetJustifyH(" + quote(*j) + ")");
-        if (const std::string* jv = node.attr("justifyV"))
-            line(var + ":SetJustifyV(" + quote(*jv) + ")");
     }
 
     void emitAnchors(const XmlNode& anchors, const std::string& var,
@@ -638,46 +645,18 @@ struct Emitter {
                 height = fh->attrFloat("val", 0.0f);
         }
 
-        // Inheriting copies the settings first, so anything stated here wins -
-        // the same order a frame's template follows.
-        if (const std::string* inh = node.attr("inherits"); inh && !inh->empty()) {
-            line(name + " = {}");
-            line("do local base = rawget(_G, " + quote(*inh) + ")");
-            line("  if type(base) == 'table' then");
-            line("    for k, v in pairs(base) do " + name + "[k] = v end");
-            line("  end");
-            line("end");
-            // pairs() copies fields and not the metatable, and a font object's
-            // methods live in one. Without this the copy answered nothing -
-            // fontObject:GetTextColor(), which every options control calls to
-            // put its label back when it is enabled, indexed a bare table.
-            line("if __WoweeFontMT then setmetatable(" + name + ", __WoweeFontMT) end");
-        } else {
-            // rawget, because reading the name to see whether it is already
-            // there is exactly what the missing-API fallback is watching for.
-            // Through a plain read every font object in Fonts.xml reported
-            // itself missing at the moment it was defined - thirty entries in
-            // a list whose whole value is that everything in it is real.
-            line(name + " = rawget(_G, " + quote(name) + ") or {}");
-            // ...and one made fresh here has no metatable either.
-            line("if __WoweeFontMT then setmetatable(" + name + ", __WoweeFontMT) end");
-        }
-        // After the copy, which brought the base's own answers along with it.
-        {
-            const std::string* inh = node.attr("inherits");
-            std::string own;
-            if (height > 0.0f) own += "height = true, ";
-            if (node.attr("font")) own += "font = true, ";
-            if (node.attr("outline")) own += "outline = true, ";
-            line("if __WoweeFontMade then __WoweeFontMade(" + quote(name) + ", " +
-                 (inh && !inh->empty() ? quote(*inh) : std::string("nil")) + ", {" + own + "}) end");
-        }
+        line(name + " = CreateFont(" + quote(name) + ")");
+        std::string own;
+        if (height > 0.0f) own += "height = true, ";
+        if (node.attr("font")) own += "font = true, ";
+        if (node.attr("outline")) own += "outline = true, ";
         if (height > 0.0f) line(name + ".height = " + std::to_string(height));
         if (const std::string* f = node.attr("font"))
             line(name + ".font = " + quote(*f));
         if (const std::string* o = node.attr("outline"))
             line(name + ".outline = " + quote(*o));
         if (const XmlNode* col = node.child("Color")) {
+            own += "textColor = true, ";
             line(name + ".r = " + std::to_string(col->attrFloat("r", 1.0f)));
             line(name + ".g = " + std::to_string(col->attrFloat("g", 1.0f)));
             line(name + ".b = " + std::to_string(col->attrFloat("b", 1.0f)));
@@ -688,6 +667,7 @@ struct Emitter {
         // action bar art. Nineteen font objects declare one, and it is written
         // on the font rather than the label, so it arrives this way.
         if (const XmlNode* sh = node.child("Shadow")) {
+            own += "shadowOffset = true, ";
             float sx = 1.0f, sy = -1.0f;
             if (const XmlNode* off = sh->child("Offset")) {
                 if (const XmlNode* abs = off->child("AbsDimension")) {
@@ -698,6 +678,7 @@ struct Emitter {
             line(name + ".shadowX = " + std::to_string(sx));
             line(name + ".shadowY = " + std::to_string(sy));
             if (const XmlNode* sc = sh->child("Color")) {
+                own += "shadowColor = true, ";
                 line(name + ".shadowR = " + std::to_string(sc->attrFloat("r", 0.0f)));
                 line(name + ".shadowG = " + std::to_string(sc->attrFloat("g", 0.0f)));
                 line(name + ".shadowB = " + std::to_string(sc->attrFloat("b", 0.0f)));
@@ -711,10 +692,22 @@ struct Emitter {
         // asked for the left-hand one was centred - the chat menu's commands
         // among them, where the labels drifted right until they ran into the
         // /slash column beside them.
-        if (const std::string* j = node.attr("justifyH"))
+        if (const std::string* j = node.attr("justifyH")) {
             line(name + ".justifyH = " + quote(*j));
-        if (const std::string* jv = node.attr("justifyV"))
+            own += "justifyH = true, ";
+        }
+        if (const std::string* jv = node.attr("justifyV")) {
             line(name + ".justifyV = " + quote(*jv));
+            own += "justifyV = true, ";
+        }
+        if (node.attr("spacing")) {
+            line(name + ".spacing = " + std::to_string(node.attrFloat("spacing", 0.0f)));
+            own += "spacing = true, ";
+        }
+        const std::string* parent = node.attr("inherits");
+        line("__WoweeFontMade(" + quote(name) + ", " +
+             (parent && !parent->empty() ? quote(*parent) : std::string("nil")) +
+             ", {" + own + "})");
     }
 
     /// Applies whatever this node inherits onto `var`. Templates apply before
