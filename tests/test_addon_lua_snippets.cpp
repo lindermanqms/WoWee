@@ -166,6 +166,61 @@ TEST_CASE("the options panel script parses", "[addonlua]") {
     CHECK(err.empty());
 }
 
+TEST_CASE("named font objects refresh descendants and preserve overrides", "[addonlua][font]") {
+    REQUIRE(runChunks({
+        {wowee::addons::kFontObjectsLua, "FontObjects"},
+        {R"LUA(
+local refreshed
+function __WoweeRefont(changed) refreshed = changed end
+local base = CreateFont("TestFontBase")
+assert(TestFontBase == base and CreateFont("TestFontBase") == base)
+assert(base:GetName() == "TestFontBase" and base:IsObjectType("Font"))
+
+base:SetFont("test.ttf", 18, "OUTLINE")
+base:SetSpacing(1.5)
+local child = CreateFont("TestFontChild")
+child.spacing = 3
+__WoweeFontMade("TestFontChild", "TestFontBase", { spacing = true })
+local leaf = CreateFont("TestFontLeaf")
+leaf:SetFontObject(child)
+assert(leaf:GetFontObject() == child)
+assert(leaf:GetSpacing() == 3 and leaf:GetFontHeight() == 18)
+
+leaf:SetShadowOffset(4, -4)
+base:SetShadowOffset(1, -2)
+base:SetShadowColor(0.25, 0.5, 0.75, 0.5)
+base:SetTextColor(0.75, 0.5, 0.25, 0.125)
+base:SetSpacing(5)
+base:SetJustifyH("RIGHT")
+base:SetJustifyV("TOP")
+base:SetAlpha(0.25)
+base:SetFont("updated.ttf", 20)
+assert(refreshed.TestFontChild == child and refreshed.TestFontLeaf == leaf)
+assert(leaf:GetSpacing() == 3 and leaf:GetAlpha() == 0.25)
+local face, height, flags = leaf:GetFont()
+assert(face == "updated.ttf" and height == 20 and flags == "")
+assert(leaf:GetJustifyH() == "RIGHT" and leaf:GetJustifyV() == "TOP")
+local x, y = child:GetShadowOffset()
+assert(x == 1 and y == -2)
+x, y = leaf:GetShadowOffset()
+assert(x == 4 and y == -4)
+local r, g, b, a = leaf:GetShadowColor()
+assert(r == 0.25 and g == 0.5 and b == 0.75 and a == 0.5)
+r, g, b, a = leaf:GetTextColor()
+assert(r == 0.75 and g == 0.5 and b == 0.25 and a == 0.125)
+
+local copy = CreateFont("TestFontCopy")
+copy:CopyFontObject("TestFontChild")
+leaf:SetFontObject(base)
+child:SetSpacing(6)
+assert(not refreshed.TestFontLeaf and copy:GetSpacing() == 3)
+assert(leaf:GetSpacing() == 5 and copy:GetName() == "TestFontCopy")
+assert(not pcall(base.SetFontObject, base, leaf))
+return "ok"
+)LUA", "FontInheritance"},
+    }) == "ok");
+}
+
 TEST_CASE("the coin clearance script parses", "[addonlua]") {
     // Reaches into MoneyFrame_Update, which is Blizzard's, and hooks rather
     // than edits it - so a mistake here shows up as money that draws wrong
