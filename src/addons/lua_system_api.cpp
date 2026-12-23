@@ -1441,7 +1441,10 @@ static int lua_GetCVarBool(lua_State* L) {
     const char* v = lua_tostring(L, -1);
     const bool on = v && *v && std::string(v) != "0";
     lua_pop(L, 1);
-    lua_pushboolean(L, on);
+    // 1/nil rather than true/false: WoW 3.3.5a returns 1 or nil, and ElvUI's
+    // DebugTools compares `GetCVarBool("scriptErrors") == 1` and `~= 1`.
+    if (on) lua_pushnumber(L, 1);
+    else lua_pushnil(L);
     return 1;
 }
 
