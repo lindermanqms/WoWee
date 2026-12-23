@@ -1159,7 +1159,8 @@ void SpellHandler::castSpell(uint32_t spellId, uint64_t targetGuid) {
     if (owner_.addonEventCallbackRef()) {
         std::string targetName;
         if (target != 0) targetName = owner_.lookupName(target);
-        owner_.addonEventCallbackRef()("UNIT_SPELLCAST_SENT", {"player", targetName, std::to_string(spellId)});
+        owner_.addonEventCallbackRef()("UNIT_SPELLCAST_SENT", 
+            {"player", owner_.getSpellName(spellId), owner_.getSpellRank(spellId), targetName});
     }
 
     // Optimistically start GCD immediately on cast. Nothing else announces this

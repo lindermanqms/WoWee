@@ -336,12 +336,11 @@ void CharacterScreen::renderNotice(game::GameHandler& gameHandler, float screenW
     const auto px = [this](float units) { return ui_.px(units); };
 
     const auto state = gameHandler.getState();
-    const bool loading = (state == game::WorldState::READY ||
-                          state == game::WorldState::CHAR_LIST_REQUESTED);
     const bool disconnected = (state == game::WorldState::DISCONNECTED ||
                                state == game::WorldState::FAILED);
-    // Also show a loading state while CHAR_LIST_REQUESTED is in-flight
-    // (characters may be cleared to avoid stale UI).
+    // Only a list that arrived empty means there is nobody. A busy realm can
+    // spend seconds on the handshake before it is even asked.
+    const bool loading = !disconnected && state != game::WorldState::CHAR_LIST_RECEIVED;
     if (state == game::WorldState::READY) {
         gameHandler.requestCharacterList();
     }

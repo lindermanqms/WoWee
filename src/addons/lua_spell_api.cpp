@@ -7,6 +7,7 @@
 #include "core/logger.hpp"
 #include "ui/chat/macro_evaluator.hpp"
 #include "ui/macro_text.hpp"
+#include <algorithm>
 #include <set>
 
 namespace wowee::addons {
@@ -214,6 +215,17 @@ static int lua_SetMultiCastSpell(lua_State* L) {
 // GetTime() reports - a bar that is drawn from start and duration cannot use a
 // figure measured from a different zero.
 
+/// Whether any totem of this element is known, which is what the first answer
+/// of GetTotemInfo says: the totem bar is built from it with nothing placed.
+static bool knowsTotemOfSlot(game::GameHandler* gh, int slot) {
+    gh->loadSpellNameCache();
+    const auto& spells = gh->spellNameCacheRef();
+    return std::ranges::any_of(gh->getKnownSpells(), [&](uint32_t id) {
+        const auto spell = spells.find(id);
+        return spell != spells.end() && spell->second.totemSlot == slot;
+    });
+}
+
 // GetTotemInfo(slot) → haveTotem, name, startTime, duration, icon
 static int lua_GetTotemInfo(lua_State* L) {
     auto* gh = getGameHandler(L);
@@ -231,7 +243,7 @@ static int lua_GetTotemInfo(lua_State* L) {
     const double durationSec = totem.durationMs / 1000.0;
     const double remainingSec = totem.remainingMs() / 1000.0;
 
-    lua_pushboolean(L, active ? 1 : 0);
+    lua_pushboolean(L, active || knowsTotemOfSlot(gh, slot));
     lua_pushstring(L, active ? gh->getSpellName(totem.spellId).c_str() : "");
     // Placed at however long ago it has already run for.
     lua_pushnumber(L, active ? luaGetTimeNow() - (durationSec - remainingSec) : 0.0);

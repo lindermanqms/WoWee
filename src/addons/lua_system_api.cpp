@@ -3516,12 +3516,6 @@ static int lua_GetExpansionLevel(lua_State* L) {
     return 1;
 }
 
-/// Normal, which is the difficulty a fresh group is on.
-static int lua_ReturnOne(lua_State* L) {
-    lua_pushnumber(L, 1.0);
-    return 1;
-}
-
 // The always-up battleground score lines, in the order FrameXML asks for them.
 // The server sends world states as bare key/value pairs, so the labels come
 // from the shared table this client's own heads-up display also reads.
