@@ -4195,6 +4195,17 @@ void Application::update(float deltaTime) {
             addonManager_->fireEvent("UPDATE_CHAT_WINDOWS");
             addonManager_->fireEvent("PLAYER_LOGIN");
             addonManager_->fireEvent("PLAYER_ENTERING_WORLD");
+            if (gameHandler) {
+                const auto& rewards = gameHandler->getLfgRewards();
+                if (!rewards.empty()) {
+                    for (const auto& r : rewards) {
+                        for (const auto& item : r.items) gameHandler->ensureItemInfo(item.itemId);
+                    }
+                    addonManager_->fireEvent("LFG_UPDATE_RANDOM_INFO");
+                } else {
+                    gameHandler->requestLfgPlayerLockInfo();
+                }
+            }
             addons::LuaEngine::setUiSoundsSuppressed(false);
         }
     }

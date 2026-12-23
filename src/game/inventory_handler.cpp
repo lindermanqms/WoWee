@@ -4525,6 +4525,19 @@ void InventoryHandler::handleItemQueryResponse(network::Packet& packet) {
             if (wanted) owner_.addonEventCallbackRef()("QUEST_LOG_UPDATE", {});
         }
 
+        // Random dungeon rewards arrive as item ids; refresh the LFD panel when
+        // one of those item queries lands so name, icon, and link fill in.
+        if (owner_.addonEventCallbackRef()) {
+            bool isLfgReward = false;
+            for (const auto& reward : owner_.getLfgRewards()) {
+                for (const auto& item : reward.items) {
+                    if (item.itemId == data.entry) { isLfgReward = true; break; }
+                }
+                if (isLfgReward) break;
+            }
+            if (isLfgReward) owner_.addonEventCallbackRef()("LFG_UPDATE_RANDOM_INFO", {});
+        }
+
         // A quest's item icons are drawn before their items are known - the
         // query goes out when the panel opens and lands after it has drawn - so
         // without this they stayed blank until something else redrew them.

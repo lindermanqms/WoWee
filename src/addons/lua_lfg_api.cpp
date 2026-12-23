@@ -605,7 +605,9 @@ void registerLfgLuaAPI(lua_State* L) {
             gh->ensureItemInfo(item.itemId);
             const auto* info = gh->getItemInfo(item.itemId);
             lua_pushstring(L, info ? info->name.c_str() : "");
-            const std::string icon = gh->getItemIconPath(item.displayInfoId);
+            const uint32_t displayId =
+                item.displayInfoId ? item.displayInfoId : (info ? info->displayInfoId : 0);
+            const std::string icon = gh->getItemIconPath(displayId);
             if (icon.empty()) lua_pushnil(L); else lua_pushstring(L, icon.c_str());
             lua_pushnumber(L, item.count);
             return 3;

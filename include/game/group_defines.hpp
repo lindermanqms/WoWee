@@ -71,6 +71,13 @@ inline const char* instanceDifficultyName(uint32_t difficulty) {
 /// the marks the server indexes, so it is written here and the others name it.
 inline constexpr uint32_t kRaidMarkCount = 8;
 
+/// GroupMember::onlineStatus bitmask (AzerothCore GroupMemberOnlineStatus).
+inline constexpr uint16_t kMemberStatusOnline = 0x0001;
+inline constexpr uint16_t kMemberStatusDead   = 0x0004;
+inline constexpr uint16_t kMemberStatusGhost  = 0x0008;
+inline constexpr uint16_t kMemberStatusAfk    = 0x0040;
+inline constexpr uint16_t kMemberStatusDnd    = 0x0080;
+
 /// What a raid target marker is called, or null for a value that is not one.
 ///
 /// Written out capitalised for the minimap's tooltip and lowercase for what

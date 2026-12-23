@@ -171,6 +171,10 @@ wowee_add_test(test_sell_count
 wowee_add_test(test_current_action
     SOURCES test_current_action.cpp)
 
+# Per-class stat contribution for GetAttackPowerForStat. Header-only.
+wowee_add_test(test_attack_power
+    SOURCES test_attack_power.cpp)
+
 # Stock-style hill climbing regression test. Run directly with:
 #   cmake --build build --target test_hill_climbing && ctest --test-dir build -R hill_climbing
 wowee_add_test(test_hill_climbing

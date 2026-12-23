@@ -2367,8 +2367,10 @@ void GameHandler::registerRemainingOpcodes() {
         if (rem() < 8) return;
         uint64_t newLeaderGuid = packet.readUInt64();
 
+        bool isRaid = false;
         if (socialHandler_) {
             auto& pd = socialHandler_->mutablePartyData();
+            isRaid = groupIsRaid(pd.groupType) || groupIsRaid(newGroupType);
             pd.groupType = newGroupType;
             pd.leaderGuid = newLeaderGuid;
 
@@ -2385,7 +2387,8 @@ void GameHandler::registerRemainingOpcodes() {
                   " memberFlags=0x", std::hex, newMemberFlags, std::dec,
                   " leaderGuid=", newLeaderGuid);
         fireAddonEvent("PARTY_LEADER_CHANGED", {});
-        fireAddonEvent("GROUP_ROSTER_UPDATE", {});
+        fireAddonEvent("PARTY_MEMBERS_CHANGED", {});
+        if (isRaid) fireAddonEvent("RAID_ROSTER_UPDATE", {});
     };
     dispatchTable_[Opcode::SMSG_PLAY_MUSIC] = [this](network::Packet& packet) {
         if (packet.hasRemaining(4)) {

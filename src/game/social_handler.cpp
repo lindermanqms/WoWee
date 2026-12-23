@@ -563,14 +563,13 @@ void SocialHandler::registerOpcodes(DispatchTable& table) {
     table[Opcode::SMSG_GROUP_DECLINE] = [this](network::Packet& packet) { handleGroupDecline(packet); };
     table[Opcode::SMSG_GROUP_LIST] = [this](network::Packet& packet) { handleGroupList(packet); };
     table[Opcode::SMSG_GROUP_DESTROYED] = [this](network::Packet& /*packet*/) {
-        partyData.members.clear();
-        partyData.memberCount = 0;
-        partyData.leaderGuid = 0;
+        const bool wasRaid = groupIsRaid(partyData.groupType);
+        partyData = GroupListData{};
         owner_.addUIError("Your party has been disbanded.");
         owner_.addSystemChatMessage("Your party has been disbanded.");
         if (owner_.addonEventCallbackRef()) {
-            owner_.addonEventCallbackRef()("GROUP_ROSTER_UPDATE", {});
             owner_.addonEventCallbackRef()("PARTY_MEMBERS_CHANGED", {});
+            if (wasRaid) owner_.addonEventCallbackRef()("RAID_ROSTER_UPDATE", {});
         }
     };
     table[Opcode::SMSG_GROUP_CANCEL] = [this](network::Packet& /*packet*/) {
@@ -1986,10 +1985,11 @@ void SocialHandler::leaveGroup() {
     if (owner_.getState() != WorldState::IN_WORLD || !owner_.getSocket()) return;
     auto packet = GroupDisbandPacket::build();
     owner_.getSocket()->send(packet);
+    const bool wasRaid = groupIsRaid(partyData.groupType);
     partyData = GroupListData{};
     if (owner_.addonEventCallbackRef()) {
-        owner_.addonEventCallbackRef()("GROUP_ROSTER_UPDATE", {});
         owner_.addonEventCallbackRef()("PARTY_MEMBERS_CHANGED", {});
+        if (wasRaid) owner_.addonEventCallbackRef()("RAID_ROSTER_UPDATE", {});
     }
 }
 
@@ -2302,7 +2302,6 @@ void SocialHandler::handleGroupList(network::Packet& packet) {
             owner_.addonEventCallbackRef()("PARTY_LOOT_METHOD_CHANGED", {});
     }
     if (owner_.addonEventCallbackRef()) {
-        owner_.addonEventCallbackRef()("GROUP_ROSTER_UPDATE", {});
         owner_.addonEventCallbackRef()("PARTY_MEMBERS_CHANGED", {});
         // The roles came with this roster and UnitGroupRolesAssigned reads them
         // straight out of it. The player frame draws its tank or healer badge
@@ -2316,11 +2315,11 @@ void SocialHandler::handleGroupList(network::Packet& packet) {
 
 void SocialHandler::handleGroupUninvite(network::Packet& packet) {
     (void)packet;
+    const bool wasRaid = groupIsRaid(partyData.groupType);
     partyData = GroupListData{};
     if (owner_.addonEventCallbackRef()) {
-        owner_.addonEventCallbackRef()("GROUP_ROSTER_UPDATE", {});
         owner_.addonEventCallbackRef()("PARTY_MEMBERS_CHANGED", {});
-        owner_.addonEventCallbackRef()("RAID_ROSTER_UPDATE", {});
+        if (wasRaid) owner_.addonEventCallbackRef()("RAID_ROSTER_UPDATE", {});
     }
     owner_.addUIError("You have been removed from the group.");
     owner_.addSystemChatMessage("You have been removed from the group.");
@@ -2381,14 +2380,21 @@ void SocialHandler::handlePartyMemberStats(network::Packet& packet, bool isFull)
     // this client's own panels read. Both describe the same fact, so keep them
     // in step here - otherwise UnitIsConnected answers with the stale roster
     // snapshot for as long as the group lasts.
-    const bool wasOnline = (member->onlineStatus & 0x0001) != 0;
+    const uint16_t prevStatus = member->onlineStatus;
+    const bool wasOnline = (prevStatus & kMemberStatusOnline) != 0;
     bool onlineChanged = false;
+    bool flagStatusChanged = false;
+    bool lifeStatusChanged = false;
     if (updateFlags & 0x0001) {
         if (remaining() >= 2) {
             member->onlineStatus = packet.readUInt16();
-            const bool nowOnline = (member->onlineStatus & 0x0001) != 0;
+            const bool nowOnline = (member->onlineStatus & kMemberStatusOnline) != 0;
             member->isOnline = nowOnline ? 1 : 0;
             onlineChanged = (nowOnline != wasOnline);
+            const uint16_t changed = static_cast<uint16_t>(member->onlineStatus ^ prevStatus);
+            lifeStatusChanged = (changed & (kMemberStatusDead | kMemberStatusGhost)) != 0;
+            flagStatusChanged = (changed & (kMemberStatusDead | kMemberStatusGhost |
+                                            kMemberStatusAfk | kMemberStatusDnd)) != 0;
         }
     }
     if (updateFlags & 0x0002) {
@@ -2461,23 +2467,15 @@ void SocialHandler::handlePartyMemberStats(network::Packet& packet, bool isFull)
     member->hasPartyStats = true;
 
     if (owner_.addonEventCallbackRef()) {
-        std::string unitId;
-        if (groupIsRaid(partyData.groupType)) {
-            for (size_t i = 0; i < partyData.members.size(); ++i) {
-                if (partyData.members[i].guid == memberGuid) { unitId = "raid" + std::to_string(i + 1); break; }
-            }
-        } else {
-            int found = 0;
-            for (const auto& m : partyData.members) {
-                if (m.guid == owner_.getPlayerGuid()) continue;
-                ++found;
-                if (m.guid == memberGuid) { unitId = "party" + std::to_string(found); break; }
-            }
-        }
-        if (!unitId.empty()) {
-            if (updateFlags & (0x0002 | 0x0004)) owner_.addonEventCallbackRef()("UNIT_HEALTH", {unitId});
-            if (updateFlags & 0x0040) owner_.addonEventCallbackRef()("UNIT_LEVEL", {unitId});
-            if (updateFlags & (0x0010 | 0x0020)) owner_.addonEventCallbackRef()(GameHandler::powerEventName(member->powerType), {unitId});
+        for (const auto& unitId : owner_.unitIdsForGuid(memberGuid)) {
+            if ((updateFlags & (0x0002 | 0x0004)) || lifeStatusChanged)
+                owner_.addonEventCallbackRef()("UNIT_HEALTH", {unitId});
+            if (flagStatusChanged)
+                owner_.addonEventCallbackRef()("PLAYER_FLAGS_CHANGED", {unitId});
+            if (updateFlags & 0x0040)
+                owner_.addonEventCallbackRef()("UNIT_LEVEL", {unitId});
+            if (updateFlags & (0x0010 | 0x0020))
+                owner_.addonEventCallbackRef()(GameHandler::powerEventName(member->powerType), {unitId});
             if (updateFlags & 0x0200) {
                 owner_.addonEventCallbackRef()("UNIT_AURA", {unitId});
                 // The 1.12 name, which carries no unit.
@@ -3734,6 +3732,7 @@ void SocialHandler::handleLfgPlayerInfo(network::Packet& packet) {
             item.itemId        = packet.readUInt32();
             item.displayInfoId = packet.readUInt32();
             item.count         = packet.readUInt32();
+            owner_.ensureItemInfo(item.itemId);
             r.items.push_back(item);
         }
         lfgRewards_.push_back(std::move(r));
@@ -4833,7 +4832,8 @@ void SocialHandler::handleGroupSetLeader(network::Packet& packet) {
     if (!leaderName.empty())
         owner_.addSystemChatMessage(leaderName + " is now the group leader.");
     owner_.fireAddonEvent("PARTY_LEADER_CHANGED", {});
-    owner_.fireAddonEvent("GROUP_ROSTER_UPDATE", {});
+    owner_.fireAddonEvent("PARTY_MEMBERS_CHANGED", {});
+    if (groupIsRaid(pd.groupType)) owner_.fireAddonEvent("RAID_ROSTER_UPDATE", {});
 }
 
 // ============================================================

@@ -1491,11 +1491,14 @@ void registerSpellLuaAPI(lua_State* L) {
             return 0;
         }},
                 {"CancelShapeshiftForm", [](lua_State* L) -> int {
-            // Cancel current form - cast spell 0 or cancel aura
             auto* gh = getGameHandler(L);
-            if (gh && gh->getShapeshiftFormId() != 0) {
-                // Cancelling a form is done by re-casting the same form spell
-                // For simplicity, just note that the server will handle it
+            if (!gh) return 0;
+            for (const auto& aura : gh->getPlayerAuras()) {
+                if (aura.isEmpty() || aura.spellId == 0) continue;
+                if (game::isCancelableShapeshiftSpell(aura.spellId)) {
+                    gh->cancelAura(aura.spellId);
+                    break;
+                }
             }
             return 0;
         }},

@@ -1,5 +1,6 @@
 // lua_unit_api.cpp - Unit query, stats, party/raid, and player state Lua API bindings.
 // Extracted from lua_engine.cpp as part of §5.1 (Tame LuaEngine).
+#include "game/attack_power.hpp"
 #include "game/shapeshift_forms.hpp"
 #include "game/bg_score_defs.hpp"
 #include "addons/lua_api_helpers.hpp"
@@ -210,11 +211,19 @@ static int lua_UnitExists(lua_State* L) {
     return 1;
 }
 
+static bool entityHasGhostFlag(const game::Entity& entity) {
+    if (entity.getType() != game::ObjectType::PLAYER) return false;
+    const uint16_t pfIdx = game::fieldIndex(game::UF::PLAYER_FLAGS);
+    return pfIdx != 0xFFFF && (entity.getField(pfIdx) & 0x00000010) != 0;
+}
+
 static int lua_UnitIsDead(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "player");
     auto* unit = resolveUnit(L, uid);
     if (unit) {
-        lua_pushboolean(L, unit->getHealth() == 0);
+        // In 3.3.5a a ghost is not dead; UnitIsGhost reports that half.
+        const bool isGhost = entityHasGhostFlag(*unit);
+        lua_pushboolean(L, !isGhost && unit->getHealth() == 0);
     } else {
         // Fallback: party member stats for out-of-range members
         auto* gh = getGameHandler(L);
@@ -222,7 +231,11 @@ static int lua_UnitIsDead(lua_State* L) {
         toLowerInPlace(uidStr);
         uint64_t guid = gh ? resolveUnitGuid(gh, uidStr) : 0;
         const auto* pm = findPartyMember(gh, guid);
-        lua_pushboolean(L, pm ? (pm->curHealth == 0 && pm->maxHealth > 0) : 0);
+        const bool isGhost = pm && (pm->onlineStatus & game::kMemberStatusGhost) != 0;
+        const bool isDead = pm && !isGhost &&
+            (((pm->onlineStatus & game::kMemberStatusDead) != 0) ||
+             (pm->curHealth == 0 && pm->maxHealth > 0));
+        lua_pushboolean(L, isDead);
     }
     return 1;
 }
@@ -307,7 +320,6 @@ static int lua_UnitIsGhost(lua_State* L) {
     if (uidStr == "player") {
         lua_pushboolean(L, gh->isPlayerGhost());
     } else {
-        // Check UNIT_FIELD_FLAGS for UNIT_FLAG_GHOST (0x00000100) - best approximation
         uint64_t guid = resolveUnitGuid(gh, uidStr);
         bool ghost = false;
         if (guid != 0) {
@@ -315,8 +327,9 @@ static int lua_UnitIsGhost(lua_State* L) {
             if (entity) {
                 // Ghost is PLAYER_FLAGS bit 0x10, NOT UNIT_FIELD_FLAGS bit 0x100
                 // (which is UNIT_FLAG_IMMUNE_TO_PC - would flag immune NPCs as ghosts).
-                uint32_t pf = entity->getField(game::fieldIndex(game::UF::PLAYER_FLAGS));
-                ghost = (pf & 0x00000010) != 0;
+                ghost = entityHasGhostFlag(*entity);
+            } else if (const auto* pm = findPartyMember(gh, guid)) {
+                ghost = (pm->onlineStatus & game::kMemberStatusGhost) != 0;
             }
         }
         lua_pushboolean(L, ghost);
@@ -329,11 +342,22 @@ static int lua_UnitIsDeadOrGhost(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "player");
     auto* unit = resolveUnit(L, uid);
     auto* gh = getGameHandler(L);
-    bool dead = (unit && unit->getHealth() == 0);
+    bool dead = false;
+    if (unit) {
+        dead = (unit->getHealth() == 0) || entityHasGhostFlag(*unit);
+    }
     if (!dead && gh) {
         std::string uidStr(uid);
         toLowerInPlace(uidStr);
-        if (uidStr == "player") dead = gh->isPlayerGhost() || gh->isPlayerDead();
+        if (uidStr == "player") {
+            dead = gh->isPlayerGhost() || gh->isPlayerDead();
+        } else if (!unit) {
+            uint64_t guid = resolveUnitGuid(gh, uidStr);
+            if (const auto* pm = findPartyMember(gh, guid)) {
+                dead = ((pm->onlineStatus & (game::kMemberStatusDead | game::kMemberStatusGhost)) != 0) ||
+                       (pm->curHealth == 0 && pm->maxHealth > 0);
+            }
+        }
     }
     lua_pushboolean(L, dead);
     return 1;
@@ -403,7 +427,7 @@ static int lua_UnitIsTapped(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "target");
     auto* unit = resolveUnit(L, uid);
     if (!unit) { return luaReturnFalse(L); }
-    lua_pushboolean(L, (unit->getDynamicFlags() & 0x0004) != 0); // UNIT_DYNFLAG_TAPPED_BY_PLAYER
+    lua_pushboolean(L, (unit->getDynamicFlags() & game::UNIT_DYNFLAG_TAPPED) != 0);
     return 1;
 }
 
@@ -424,7 +448,7 @@ static int lua_UnitIsTappedByAllThreatList(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "target");
     auto* unit = resolveUnit(L, uid);
     if (!unit) { return luaReturnFalse(L); }
-    lua_pushboolean(L, (unit->getDynamicFlags() & 0x0008) != 0);
+    lua_pushboolean(L, (unit->getDynamicFlags() & game::UNIT_DYNFLAG_TAPPED_BY_ALL_THREAT_LIST) != 0);
     return 1;
 }
 
@@ -933,14 +957,15 @@ static int lua_GetSpellBonusHealing(lua_State* L) {
 }
 
 // GetMeleeHaste / GetAttackPowerForStat stubs for addon compat
-static int lua_GetAttackPower(lua_State* L) {
+static int lua_GetAttackPowerForStat(lua_State* L) {
     auto* gh = getGameHandler(L);
-    int32_t ap = gh ? gh->getMeleeAttackPower() : 0;
-    if (ap < 0) ap = 0;
-    lua_pushnumber(L, ap);  // base
-    lua_pushnumber(L, 0);   // posBuff
-    lua_pushnumber(L, 0);   // negBuff
-    return 3;
+    if (!gh) return luaReturnZero(L);
+    const int statIndex = static_cast<int>(luaL_optinteger(L, 1, 0));
+    const double statValue = luaL_optnumber(L, 2, 0.0);
+    lua_pushnumber(L, game::attackPowerForStat(
+                          gh->getPlayerClass(), gh->getShapeshiftFormId(),
+                          statIndex, statValue));
+    return 1;
 }
 
 static int lua_GetRangedAttackPower(lua_State* L) {
@@ -2587,7 +2612,7 @@ void registerUnitLuaAPI(lua_State* L) {
                 {"GetCombatRating",     lua_GetCombatRating},
                 {"GetSpellBonusDamage", lua_GetSpellBonusDamage},
                 {"GetSpellBonusHealing", lua_GetSpellBonusHealing},
-                {"GetAttackPowerForStat", lua_GetAttackPower},
+                {"GetAttackPowerForStat", lua_GetAttackPowerForStat},
                 {"GetRangedAttackPower",  lua_GetRangedAttackPower},
                 {"IsInGroup",     lua_IsInGroup},
                 {"IsInRaid",      lua_IsInRaid},

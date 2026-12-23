@@ -103,3 +103,20 @@ TEST_CASE("a class with no stance bar has no forms", "[shapeshift]") {
     const std::set<uint32_t> known{wowee::game::SPELL_BEAR_FORM};
     CHECK(knownShapeshiftForms(kMage, known).empty());
 }
+
+TEST_CASE("CancelShapeshiftForm only cancels voluntary forms", "[shapeshift]") {
+    // Druid forms (including Dire Bear)
+    for (uint32_t spellId : {5487u, 9634u, 768u, 1066u, 783u, 24858u, 33891u, 33943u, 40120u}) {
+        CHECK(wowee::game::isCancelableShapeshiftSpell(spellId));
+    }
+    // Ghost Wolf, Shadowform, Stealth (ranks 1-4), Metamorphosis
+    for (uint32_t spellId : {2645u, 15473u, 1784u, 1785u, 1786u, 1787u, 47241u}) {
+        CHECK(wowee::game::isCancelableShapeshiftSpell(spellId));
+    }
+    // Warrior stances and Death Knight presences cannot be cancelled directly
+    for (uint32_t spellId : {2457u, 71u, 2458u, 48266u, 48263u, 48265u}) {
+        CHECK_FALSE(wowee::game::isCancelableShapeshiftSpell(spellId));
+    }
+    // Ordinary buffs are not shapeshift forms
+    CHECK_FALSE(wowee::game::isCancelableShapeshiftSpell(1459u));
+}
