@@ -257,7 +257,10 @@ do
                 local wrapped = {}
                 for k, v in pairs(meta) do wrapped[k] = v end
                 wrapped.__index = function(self, key)
-                    local value
+                    -- The frame's own state first: an addon's __index is often a
+                    -- frame too, and would answer with its state instead.
+                    local value = rawget(original, key)
+                    if value ~= nil then return value end
                     if type(fallback) == 'table' then
                         value = fallback[key]
                     elseif type(fallback) == 'function' then

@@ -283,7 +283,9 @@ local metaA = {
 }
 setmetatable(handleA, metaA)
 assert(handleA:custom() == "from-addon")
-assert(handleA.existing == 99)
+-- What the frame itself holds wins: LibActionButton's __index is a frame too, and
+-- answering with that one's state left every action button on page one.
+assert(handleA.existing == 10)
 assert(handleA:frameMethod() == "from-frame")
 handleA.foo = "bar"
 assert(written.foo == "bar" and orig.foo == nil)
