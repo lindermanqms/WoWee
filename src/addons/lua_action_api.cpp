@@ -2278,7 +2278,8 @@ void registerActionLuaAPI(lua_State* L) {
             if (!gh || index < 0 || index > 2 || !gh->getMirrorTimer(index).active) {
                 lua_pushstring(L, "UNKNOWN");
                 lua_pushnumber(L, 0); lua_pushnumber(L, 0); lua_pushnumber(L, 0);
-                lua_pushboolean(L, 0);
+                // mirrortimer.lua:48 tests `if ( paused > 0 )`; a boolean raises.
+                lua_pushnumber(L, 0);
                 lua_pushstring(L, "");
                 return 6;
             }
@@ -2287,7 +2288,7 @@ void registerActionLuaAPI(lua_State* L) {
             lua_pushnumber(L, t.value);
             lua_pushnumber(L, t.maxValue);
             lua_pushnumber(L, t.scale);
-            lua_pushboolean(L, t.paused ? 1 : 0);
+            lua_pushnumber(L, t.paused ? 1 : 0);
             lua_pushstring(L, kLabels[index]);
             return 6;
         }},
