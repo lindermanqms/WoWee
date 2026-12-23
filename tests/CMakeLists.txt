@@ -175,6 +175,10 @@ wowee_add_test(test_current_action
 wowee_add_test(test_attack_power
     SOURCES test_attack_power.cpp)
 
+# Battleground world state keys against 3.3.5a WorldStateUI.dbc. Header-only.
+wowee_add_test(test_bg_score_defs
+    SOURCES test_bg_score_defs.cpp)
+
 # Stock-style hill climbing regression test. Run directly with:
 #   cmake --build build --target test_hill_climbing && ctest --test-dir build -R hill_climbing
 wowee_add_test(test_hill_climbing
