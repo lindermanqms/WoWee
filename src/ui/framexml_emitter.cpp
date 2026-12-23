@@ -662,6 +662,16 @@ struct Emitter {
             // ...and one made fresh here has no metatable either.
             line("if __WoweeFontMT then setmetatable(" + name + ", __WoweeFontMT) end");
         }
+        // After the copy, which brought the base's own answers along with it.
+        {
+            const std::string* inh = node.attr("inherits");
+            std::string own;
+            if (height > 0.0f) own += "height = true, ";
+            if (node.attr("font")) own += "font = true, ";
+            if (node.attr("outline")) own += "outline = true, ";
+            line("if __WoweeFontMade then __WoweeFontMade(" + quote(name) + ", " +
+                 (inh && !inh->empty() ? quote(*inh) : std::string("nil")) + ", {" + own + "}) end");
+        }
         if (height > 0.0f) line(name + ".height = " + std::to_string(height));
         if (const std::string* f = node.attr("font"))
             line(name + ".font = " + quote(*f));

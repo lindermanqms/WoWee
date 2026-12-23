@@ -3960,21 +3960,73 @@ int lua_FontString_SetTextColor(lua_State* L) {
     return 0;
 }
 
+/// "OUTLINE" and "THICKOUTLINE" from a script, NORMAL and THICK from XML.
+std::string outlineFromFlags(std::string_view flags) {
+    if (flags.find("THICK") != std::string_view::npos) return "THICK";
+    if (flags.find("OUTLINE") != std::string_view::npos || flags == "NORMAL") return "NORMAL";
+    return {};
+}
+
 int lua_FontString_SetFont(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
-        if (lua_isstring(L, 2)) w->fontFace = lua_tostring(L, 2);
-        // The flags argument, where "OUTLINE" and "THICKOUTLINE" arrive.
+        if (lua_isstring(L, 2)) {
+            w->fontFace = lua_tostring(L, 2);
+            w->ownFontFace = w->ownFontOutline = true;
+        }
         if (const char* flags = lua_isstring(L, 4) ? lua_tostring(L, 4) : nullptr) {
-            const std::string f(flags);
-            if (f.find("THICK") != std::string::npos)        w->fontOutline = "THICK";
-            else if (f.find("OUTLINE") != std::string::npos) w->fontOutline = "NORMAL";
-            else                                             w->fontOutline.clear();
+            w->fontOutline = outlineFromFlags(flags);
+            w->ownFontOutline = true;
         }
         // (path, height, flags). Only the height is honoured for now; the path
         // needs a font atlas rebuild, which cannot happen mid-frame.
         const double h = luaL_optnumber(L, 3, 0.0);
-        if (h > 0.0) w->fontHeight = static_cast<float>(h);
+        if (h > 0.0) {
+            w->fontHeight = static_cast<float>(h);
+            w->ownFontHeight = true;
+        }
     }
+    return 0;
+}
+
+/// __WoweeRefont(names) - the font objects named, as a set, have changed face
+/// or size: every text still following one takes it up again. An interface
+/// restyles the whole game by changing forty font objects, and with each text
+/// holding a copy only what it made itself afterwards changed.
+int lua_wowee_refont(lua_State* L) {
+    auto* tree = wowee::addons::getWidgetTree(L);
+    if (!tree || !lua_istable(L, 1)) return 0;
+    struct Settings { std::string face, outline; float height = 0.0f; };
+    std::unordered_map<std::string, Settings> changed;
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        lua_pop(L, 1);
+        if (lua_type(L, -1) != LUA_TSTRING) continue;
+        lua_pushvalue(L, -1);
+        lua_rawget(L, LUA_GLOBALSINDEX);
+        if (lua_istable(L, -1)) {
+            Settings& s = changed[lua_tostring(L, -2)];
+            lua_getfield(L, -1, "font");
+            if (lua_isstring(L, -1)) s.face = lua_tostring(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "outline");
+            if (lua_isstring(L, -1)) s.outline = outlineFromFlags(lua_tostring(L, -1));
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "height");
+            if (lua_isnumber(L, -1)) s.height = static_cast<float>(lua_tonumber(L, -1));
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
+    for (uint32_t id = 1; id < tree->size(); ++id) {
+        wowee::ui::Widget* w = tree->get(id);
+        if (!w || w->fontObjectName.empty()) continue;
+        const auto it = changed.find(w->fontObjectName);
+        if (it == changed.end()) continue;
+        if (!w->ownFontFace && !it->second.face.empty()) w->fontFace = it->second.face;
+        if (!w->ownFontHeight && it->second.height > 0.0f) w->fontHeight = it->second.height;
+        if (!w->ownFontOutline) w->fontOutline = it->second.outline;
+    }
+    tree->markLayoutDirty();
     return 0;
 }
 
@@ -4002,7 +4054,9 @@ int lua_FontString_GetFont(lua_State* L) {
     lua_pushstring(L, (w && !w->fontFace.empty()) ? w->fontFace.c_str()
                                                   : "Fonts\\FRIZQT__.TTF");
     lua_pushnumber(L, wowee::ui::interfaceFontSize(w ? w->fontHeight : 0.0f));
-    lua_pushstring(L, (w && !w->fontOutline.empty()) ? w->fontOutline.c_str() : "");
+    // As SetFont takes it, since what is read here is written back there.
+    lua_pushstring(L, !w || w->fontOutline.empty() ? ""
+                      : w->fontOutline == "THICK" ? "OUTLINE, THICKOUTLINE" : "OUTLINE");
     return 3;
 }
 
@@ -4041,7 +4095,13 @@ static void applyFontObject(lua_State* L, int fontIndex, wowee::ui::Widget* w) {
         lua_getglobal(L, lua_tostring(L, fontIndex));
     } else {
         lua_pushvalue(L, fontIndex);
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "__name");
+            w->fontObjectName = lua_isstring(L, -1) ? lua_tostring(L, -1) : "";
+            lua_pop(L, 1);
+        }
     }
+    w->ownFontFace = w->ownFontHeight = w->ownFontOutline = false;
     if (lua_istable(L, -1)) {
         lua_getfield(L, -1, "height");
         if (lua_isnumber(L, -1)) w->fontHeight = static_cast<float>(lua_tonumber(L, -1));
@@ -4053,7 +4113,7 @@ static void applyFontObject(lua_State* L, int fontIndex, wowee::ui::Widget* w) {
         if (lua_isstring(L, -1)) w->fontFace = lua_tostring(L, -1);
         lua_pop(L, 1);
         lua_getfield(L, -1, "outline");
-        if (lua_isstring(L, -1)) w->fontOutline = lua_tostring(L, -1);
+        if (lua_isstring(L, -1)) w->fontOutline = outlineFromFlags(lua_tostring(L, -1));
         lua_pop(L, 1);
         // Which way it sits in its box. A font object carries this and it was
         // being read off the object by nothing, so GameFontNormalLeft and
@@ -4122,7 +4182,10 @@ int lua_FontString_SetShadowColor(lua_State* L) {
 int lua_FontString_SetTextHeight(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
         const double h = luaL_optnumber(L, 2, 0.0);
-        if (h > 0.0) w->fontHeight = static_cast<float>(h);
+        if (h > 0.0) {
+            w->fontHeight = static_cast<float>(h);
+            w->ownFontHeight = true;
+        }
     }
     return 0;
 }
@@ -7529,6 +7592,7 @@ void LuaEngine::registerCoreAPI() {
     lua_newtable(L_);
     lua_setglobal(L_, "__WoweeFramesByWid");
     lua_register(L_, "EnumerateFrames", lua_EnumerateFrames);
+    lua_register(L_, "__WoweeRefont", lua_wowee_refont);
     lua_register(L_, "__WoweeReportError", lua_wowee_reportError);
 
     // Reached from EnableMouseWheel, which is written in Lua on the metatable
@@ -9188,6 +9252,31 @@ void LuaEngine::registerCoreAPI() {
         // A bare table has no GetTextColor, so that indexes nil and the enable
         // path raises - for every checkbox, slider and dropdown in the options
         // panels, which is where a control most needs to come back to life.
+        "local fontKids = {}\n"
+        "local function spreadFont(name, base, changed)\n"
+        "    changed[name] = true\n"
+        "    for child in pairs(fontKids[name] or {}) do\n"
+        "        local o = rawget(_G, child)\n"
+        "        if type(o) == 'table' and o.__parent == name and not changed[child] then\n"
+        "            local own = o.__own\n"
+        "            if not own.font then o.font = base.font end\n"
+        "            if not own.height then o.height = base.height end\n"
+        "            if not own.outline then o.outline = base.outline end\n"
+        "            spreadFont(child, o, changed)\n"
+        "        end\n"
+        "    end\n"
+        "    return changed\n"
+        "end\n"
+        // Told by the emitter as each <Font> is made: whose settings it was
+        // built from, and which of them it then states itself.
+        "function __WoweeFontMade(name, parent, own)\n"
+        "    local o = _G[name]\n"
+        "    o.__name, o.__parent, o.__own = name, parent, own\n"
+        "    if parent then\n"
+        "        fontKids[parent] = fontKids[parent] or {}\n"
+        "        fontKids[parent][name] = true\n"
+        "    end\n"
+        "end\n"
         "local fontMT = { __index = {\n"
         "    GetTextColor = function(self) return self.r, self.g, self.b, self.a end,\n"
         "    SetTextColor = function(self, r, g, b, a)\n"
@@ -9198,6 +9287,8 @@ void LuaEngine::registerCoreAPI() {
         "    end,\n"
         "    SetFont = function(self, f, h, flags)\n"
         "        self.font, self.height, self.outline = f, h, flags\n"
+        "        self.__own = { font = true, height = true, outline = true }\n"
+        "        if self.__name then __WoweeRefont(spreadFont(self.__name, self, {})) end\n"
         "    end,\n"
         "    GetFontHeight = function(self) return self.height end,\n"
         "    GetShadowColor = function(self) return 0, 0, 0, 1 end,\n"

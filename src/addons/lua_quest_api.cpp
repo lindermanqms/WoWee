@@ -2355,6 +2355,8 @@ static int lua_GetNumTalentGroups(lua_State* L) {
     auto* gh = getGameHandler(L);
     // Two only once the second is actually bought: the frame draws a spec tab
     // per group, and reporting two unconditionally offers one that is not there.
+    // None for a pet, whose trees are not read: one here drew it a blank tab.
+    if (wantsPetTalents(L, 2)) { return luaReturnZero(L); }
     int groups = 1;
     if (gh && lua_toboolean(L, 1)) {
         // The inspected player's spec count comes with their talents; the

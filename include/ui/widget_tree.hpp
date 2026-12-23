@@ -615,6 +615,9 @@ struct Widget {
     float shadowColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     /// NORMAL or THICK, as a font object writes it. Empty is no outline.
     std::string fontOutline;
+    /// Which of the three were set on this text itself. The rest follow the
+    /// font object above for as long as it is the one named.
+    bool ownFontFace = false, ownFontHeight = false, ownFontOutline = false;
     /// Extra space between wrapped lines, which FrameXML reads back.
     float lineSpacing = 0.0f;
     std::string justifyH = "CENTER";
