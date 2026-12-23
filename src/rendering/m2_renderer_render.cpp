@@ -903,7 +903,8 @@ void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, c
     auto* input = static_cast<CullInstanceGPU*>(cullInputMapped_[frameIndex]);
     if (input || submittedIds) {
         const float viewDistance = cappedViewDistance();
-        for (uint32_t i = 0; i < numInstances; i++) {
+        const auto upload = [&](uint32_t begin, uint32_t end) {
+        for (uint32_t i = begin; i < end; i++) {
             const auto& inst = instances[nearIndices_[i]];
             if (submittedIds) submittedIds[i] = inst.id;
             if (!input) continue;
@@ -945,6 +946,18 @@ void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, c
             input[i].effectiveMaxDistSq = effectiveMaxDistSq;
             input[i].flags = flags;
         }
+        };
+        // The instances are scattered over the whole area's array, so this is
+        // mostly waiting for memory, which several cores do at once.
+        const uint32_t parts = numInstances >= 2048 ? 4 : 1;
+        std::future<void> others[3];
+        for (uint32_t p = 1; p < parts; ++p) {
+            others[p - 1] = core::ThreadPool::frameWorkers().submit([&upload, p, parts, numInstances]() {
+                upload(numInstances * p / parts, numInstances * (p + 1) / parts);
+            });
+        }
+        upload(0, numInstances / parts);
+        for (auto& f : others) if (f.valid()) f.get();
     }
 
     // --- Dispatch compute shader ---
@@ -2354,7 +2367,8 @@ bool M2Renderer::initializeShadow(VkRenderPass shadowRenderPass) {
 }
 
 void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMatrix, float globalTime,
-                              const glm::vec3& /*shadowCenter*/, float shadowRadius) {
+                              const glm::vec3& /*shadowCenter*/, float shadowRadius,
+                              VkCommandBuffer foliageCmd) {
     if (!shadowPipeline_ || !shadowParams_.set) return;
     if (instances.empty() || models.empty()) return;
 
@@ -2455,7 +2469,7 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
     }
 
     // Helper lambda to draw instances with a given foliageSway setting
-    auto drawPass = [&](bool foliagePass) {
+    auto drawPass = [&](VkCommandBuffer cmd, bool foliagePass) {
         // What this pass is, carried with each draw rather than written into a
         // buffer both passes share. The uniform buffer this used to be is read
         // when a draw executes, not when it is recorded, so writing it again
@@ -2546,10 +2560,16 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
         }
     };
 
-    // Pass 1: non-foliage (no wind displacement)
-    drawPass(false);
-    // Pass 2: foliage (wind displacement enabled, per-batch alpha-tested textures)
-    drawPass(true);
+    // Foliage apart, on another worker: its wind and alpha-tested textures
+    // share nothing with the solid casters, and depth does not mind the order.
+    if (foliageCmd != VK_NULL_HANDLE) {
+        auto foliage = core::ThreadPool::frameWorkers().submit([&]() { drawPass(foliageCmd, true); });
+        drawPass(cmd, false);
+        foliage.get();
+    } else {
+        drawPass(cmd, false);
+        drawPass(cmd, true);
+    }
 
     // A shadow that flickers is a caster that was drawn last frame and is not
     // drawn this one. The cull is in light space and the light turns with the

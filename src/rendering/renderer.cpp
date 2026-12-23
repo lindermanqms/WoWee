@@ -2976,7 +2976,7 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
         const double prepCharMs = std::chrono::duration<double, std::milli>(prepEnd - prepM2End).count();
 
         // --- Dispatch worker threads (terrain + WMO + M2) ---
-        std::future<double> terrainFuture, wmoFuture, charFuture, m2Future, postFuture;
+        std::future<double> terrainFuture, wmoFuture, charFuture, m2Future, m2EffectsFuture, postFuture;
 
         // Grass rides in the terrain secondary: it sits on the ground, and
         // that buffer is executed after the sky and before WMO, which is
@@ -3020,41 +3020,21 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
                 auto t0 = std::chrono::steady_clock::now();
                 VkCommandBuffer cmd = beginSecondary(SEC_M2);
                 setSecondaryViewportScissor(cmd);
-                const auto tBegin = std::chrono::steady_clock::now();
                 m2Renderer->render(cmd, perFrameSet, *camera);
-                const auto tModels = std::chrono::steady_clock::now();
-                m2Renderer->renderSmokeParticles(cmd, perFrameSet);
-                const auto tSmoke = std::chrono::steady_clock::now();
-                m2Renderer->renderM2Particles(cmd, perFrameSet);
-                const auto tParts = std::chrono::steady_clock::now();
-                m2Renderer->renderM2Ribbons(cmd, perFrameSet);
-                const auto tParticles = std::chrono::steady_clock::now();
                 vkEndCommandBuffer(cmd);
-
-                // This worker is the critical path of renderWorld, and the
-                // model pass inside it accounts for barely a fifth of what it
-                // takes: the cull, the sort and the draw recording together
-                // measure half a millisecond against the three this returns.
-                // So the rest is timed too - the particles and ribbons that
-                // share the buffer, and ending the buffer itself, which on
-                // this driver is where a secondary is actually encoded.
-                static const bool prof = core::envFlagEnabled("WOWEE_FRAME_PROFILE", false);
-                if (prof) {
-                    static auto lastSaid = std::chrono::steady_clock::now();
-                    const auto tEnd = std::chrono::steady_clock::now();
-                    if (tEnd - lastSaid > std::chrono::seconds(10)) {
-                        lastSaid = tEnd;
-                        const auto ms = [](auto a, auto b) {
-                            return std::chrono::duration<double, std::milli>(b - a).count();
-                        };
-                        LOG_WARNING("  m2 worker: begin ", ms(t0, tBegin),
-                                    "ms, models ", ms(tBegin, tModels),
-                                    "ms, smoke ", ms(tModels, tSmoke),
-                                    "ms, particles ", ms(tSmoke, tParts),
-                                    "ms, ribbons ", ms(tParts, tParticles),
-                                    "ms, endCommandBuffer ", ms(tParticles, tEnd), "ms");
-                    }
-                }
+                return std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - t0).count();
+            });
+            // Apart from the models: they only read the instances, and in a
+            // city the two take as long as each other.
+            m2EffectsFuture = core::ThreadPool::frameWorkers().submit([&]() -> double {
+                auto t0 = std::chrono::steady_clock::now();
+                VkCommandBuffer cmd = beginSecondary(SEC_M2_EFFECTS);
+                setSecondaryViewportScissor(cmd);
+                m2Renderer->renderSmokeParticles(cmd, perFrameSet);
+                m2Renderer->renderM2Particles(cmd, perFrameSet);
+                m2Renderer->renderM2Ribbons(cmd, perFrameSet);
+                vkEndCommandBuffer(cmd);
                 return std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - t0).count();
             });
@@ -3145,6 +3125,8 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
         catch (const std::exception& e) { LOG_ERROR("WMO render worker: ", e.what()); }
         try { if (m2Future.valid()) lastM2RenderMs = m2Future.get(); }
         catch (const std::exception& e) { LOG_ERROR("M2 render worker: ", e.what()); }
+        try { if (m2EffectsFuture.valid()) (void)m2EffectsFuture.get(); }
+        catch (const std::exception& e) { LOG_ERROR("M2 effects render worker: ", e.what()); }
         try { if (charFuture.valid()) (void)charFuture.get(); }
         catch (const std::exception& e) { LOG_ERROR("Character render worker: ", e.what()); }
         try { if (postFuture.valid()) (void)postFuture.get(); }
@@ -3199,7 +3181,7 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
         }
 
         // --- Execute all secondary buffers in correct draw order ---
-        VkCommandBuffer validCmds[8];
+        VkCommandBuffer validCmds[NUM_SECONDARIES];
         uint32_t numCmds = 0;
         // Terrain first, then the sky. Every sky layer sits on the far plane
         // and depth-tests against what is already there, so drawing it after
@@ -3217,8 +3199,10 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
             queue(secondaryCmds_[SEC_WMO][frameIdx]);
         queue(secondaryCmds_[SEC_SELECTION][frameIdx]);
         queue(secondaryCmds_[SEC_CHARS][frameIdx]);
-        if (m2Renderer && camera && !skipM2)
+        if (m2Renderer && camera && !skipM2) {
             queue(secondaryCmds_[SEC_M2][frameIdx]);
+            queue(secondaryCmds_[SEC_M2_EFFECTS][frameIdx]);
+        }
         queue(secondaryCmds_[SEC_POST][frameIdx]);
 
         // No marks in here. This pass was begun for secondary buffers, and a
@@ -4230,7 +4214,7 @@ bool Renderer::createSecondaryCommandResources() {
     allocInfo.commandBufferCount = 1;
 
     // Each concurrently recorded worker secondary owns a dedicated command pool.
-    const uint32_t workerSecondaries[] = { SEC_TERRAIN, SEC_WMO, SEC_CHARS, SEC_M2, SEC_POST };
+    const uint32_t workerSecondaries[] = { SEC_TERRAIN, SEC_WMO, SEC_CHARS, SEC_M2, SEC_POST, SEC_M2_EFFECTS };
     for (uint32_t w = 0; w < NUM_WORKERS; ++w) {
         allocInfo.commandPool = workerCmdPools_[w];
         for (uint32_t f = 0; f < MAX_FRAMES; ++f) {

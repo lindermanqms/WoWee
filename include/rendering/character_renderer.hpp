@@ -71,7 +71,7 @@ public:
 
     void setAssetManager(pipeline::AssetManager* am) { assetManager = am; }
 
-    bool loadModel(const pipeline::M2Model& model, uint32_t id);
+    bool loadModel(pipeline::M2Model source, uint32_t id);
 
     uint32_t createInstance(uint32_t modelId, const glm::vec3& position,
                            const glm::vec3& rotation = glm::vec3(0.0f),

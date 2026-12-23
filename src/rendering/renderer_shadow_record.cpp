@@ -46,24 +46,25 @@ void Renderer::destroyShadowRecorders() {
 
 void Renderer::recordShadowCasters(bool dynamicRendering, const VkViewport& vp, const VkRect2D& sc) {
     const float radius = shadowDistance_ * 1.35f;
-    const auto casters = [&](uint32_t which, VkCommandBuffer cmd) {
+    constexpr uint32_t DOODADS = 3, FOLIAGE = 4;
+    const auto casters = [&](uint32_t which, VkCommandBuffer cmd, VkCommandBuffer foliageCmd) {
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &sc);
         switch (which) {
             case 0: if (terrainRenderer) terrainRenderer->renderShadow(cmd, lightSpaceMatrix, shadowCenter, radius); break;
             case 1: if (wmoRenderer) wmoRenderer->renderShadow(cmd, lightSpaceMatrix, shadowCenter, radius); break;
             case 2: if (characterRenderer) characterRenderer->renderShadow(cmd, lightSpaceMatrix, shadowCenter, radius); break;
-            default: if (m2Renderer) m2Renderer->renderShadow(cmd, lightSpaceMatrix, globalTime, shadowCenter, radius); break;
+            default: if (m2Renderer) m2Renderer->renderShadow(cmd, lightSpaceMatrix, globalTime, shadowCenter, radius, foliageCmd); break;
         }
     };
 
     if (!shadowCmdPools_[0]) {
-        for (uint32_t r = 0; r < SHADOW_RECORDERS; ++r) casters(r, currentCmd);
+        for (uint32_t r = 0; r <= DOODADS; ++r) casters(r, currentCmd, VK_NULL_HANDLE);
         return;
     }
 
     const uint32_t frame = vkCtx->getCurrentFrame();
-    const auto record = [&](uint32_t which) {
+    const auto open = [&](uint32_t which) {
         VkCommandBufferInheritanceRenderingInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO;
         rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
@@ -86,17 +87,28 @@ void Renderer::recordShadowCasters(bool dynamicRendering, const VkViewport& vp, 
 
         VkCommandBuffer cmd = shadowCmds_[which][frame];
         vkBeginCommandBuffer(cmd, &begin);
-        casters(which, cmd);
+        return cmd;
+    };
+    const auto record = [&](uint32_t which) {
+        VkCommandBuffer cmd = open(which);
+        VkCommandBuffer foliageCmd = VK_NULL_HANDLE;
+        if (which == DOODADS) {
+            foliageCmd = open(FOLIAGE);
+            vkCmdSetViewport(foliageCmd, 0, 1, &vp);
+            vkCmdSetScissor(foliageCmd, 0, 1, &sc);
+        }
+        casters(which, cmd, foliageCmd);
         vkEndCommandBuffer(cmd);
+        if (foliageCmd) vkEndCommandBuffer(foliageCmd);
     };
 
     // Doodads are the longest of the four and stay on this thread.
-    std::future<void> others[SHADOW_RECORDERS - 1];
-    for (uint32_t r = 0; r + 1 < SHADOW_RECORDERS; ++r) {
+    std::future<void> others[DOODADS];
+    for (uint32_t r = 0; r < DOODADS; ++r) {
         others[r] = core::ThreadPool::frameWorkers().submit([&record, r]() { record(r); });
     }
     std::exception_ptr failed;
-    try { record(SHADOW_RECORDERS - 1); } catch (...) { failed = std::current_exception(); }
+    try { record(DOODADS); } catch (...) { failed = std::current_exception(); }
     for (auto& f : others) {
         try { f.get(); } catch (...) { failed = std::current_exception(); }
     }

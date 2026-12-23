@@ -495,11 +495,12 @@ private:
     static constexpr uint32_t SEC_WMO       = 2;  // WMO (worker 1)
     static constexpr uint32_t SEC_SELECTION = 3;  // selection circle (main thread)
     static constexpr uint32_t SEC_CHARS     = 4;  // characters (worker 2)
-    static constexpr uint32_t SEC_M2        = 5;  // M2 + particles + glow (worker 3)
+    static constexpr uint32_t SEC_M2        = 5;  // M2 + glow (worker 3)
     static constexpr uint32_t SEC_POST      = 6;  // water + weather + effects (worker 4)
     static constexpr uint32_t SEC_IMGUI     = 7;  // ImGui (main thread, non-FSR only)
-    static constexpr uint32_t NUM_SECONDARIES = 8;
-    static constexpr uint32_t NUM_WORKERS = 5;
+    static constexpr uint32_t SEC_M2_EFFECTS = 8; // smoke, particles, ribbons (worker 5)
+    static constexpr uint32_t NUM_SECONDARIES = 9;
+    static constexpr uint32_t NUM_WORKERS = 6;
 
     // Per-worker command pools (thread-safe: one pool per thread)
     VkCommandPool workerCmdPools_[NUM_WORKERS] = {};
@@ -521,7 +522,7 @@ private:
 
     // The shadow pass, one secondary per kind of caster so they record at the
     // same time. See renderer_shadow_record.cpp.
-    static constexpr uint32_t SHADOW_RECORDERS = 4;
+    static constexpr uint32_t SHADOW_RECORDERS = 5;  // the last holds foliage
     VkCommandPool shadowCmdPools_[SHADOW_RECORDERS] = {};
     VkCommandBuffer shadowCmds_[SHADOW_RECORDERS][MAX_FRAMES] = {};
     bool createShadowRecorders();
