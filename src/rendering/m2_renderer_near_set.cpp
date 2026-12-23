@@ -45,19 +45,43 @@ void M2Renderer::forgetNearIndex(size_t idx) {
     // a city's instances twice, 7 ms each time.
     const auto hole = static_cast<uint32_t>(idx);
     const auto last = static_cast<uint32_t>(instances.size() - 1);
-    const auto patch = [&](auto& list) {
+    const auto& holeInst = instances[hole];
+    const auto& lastInst = instances[last];
+    const bool holeInNear = holeInst.inNearSet;
+    const bool lastInNear = (hole != last) && lastInst.inNearSet;
+
+    const auto patchIf = [&](auto& list, bool removeHole, bool replaceLast) {
         // The back takes its place, so the slots the GPU's verdicts were
         // written for stay where they are.
-        if (const auto it = std::ranges::find(list, hole); it != list.end()) {
-            *it = list.back();
-            list.pop_back();
+        if (removeHole) {
+            if (const auto it = std::ranges::find(list, hole); it != list.end()) {
+                *it = list.back();
+                list.pop_back();
+            }
         }
-        if (hole != last) std::ranges::replace(list, last, hole);
+        if (replaceLast) {
+            std::ranges::replace(list, last, hole);
+        }
     };
-    forEachKindList(patch);
+
+    if (holeInNear || lastInNear) {
+        const bool holeAnim = holeInst.cachedHasAnimation && !holeInst.cachedDisableAnimation;
+        const bool lastAnim = lastInst.cachedHasAnimation && !lastInst.cachedDisableAnimation;
+        const bool holePartOnly = !holeAnim && holeInst.cachedHasParticleEmitters;
+        const bool lastPartOnly = !lastAnim && lastInst.cachedHasParticleEmitters;
+
+        patchIf(nearIndices_, holeInNear, lastInNear);
+        patchIf(smokeInstanceIndices_, holeInNear && holeInst.cachedIsSmoke, lastInNear && lastInst.cachedIsSmoke);
+        patchIf(portalInstanceIndices_, holeInNear && holeInst.cachedIsInstancePortal, lastInNear && lastInst.cachedIsInstancePortal);
+        patchIf(particleInstanceIndices_, holeInNear && holeInst.cachedHasParticleEmitters, lastInNear && lastInst.cachedHasParticleEmitters);
+        patchIf(animatedInstanceIndices_, holeInNear && holeAnim, lastInNear && lastAnim);
+        patchIf(particleOnlyInstanceIndices_, holeInNear && holePartOnly, lastInNear && lastPartOnly);
+        patchIf(lightInstanceIndices_, holeInNear && holeInst.cachedIsLightSource, lastInNear && lastInst.cachedIsLightSource);
+    }
+
     if (hole < shadowNearCount_) {
         if (last < shadowNearCount_) {
-            patch(shadowNearIndices_);
+            patchIf(shadowNearIndices_, true, hole != last);
             --shadowNearCount_;
         } else {
             // One not looked at yet lands among those that were. Kept unasked.
