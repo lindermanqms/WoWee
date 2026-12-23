@@ -1029,7 +1029,7 @@ void CombatHandler::handlePowerUpdate(network::Packet& packet) {
     if (guid != 0) {
         auto unitId = owner_.guidToUnitId(guid);
         if (!unitId.empty()) {
-            owner_.fireAddonEvent("UNIT_POWER", {unitId});
+            owner_.fireAddonEvent(GameHandler::powerEventName(powerType), {unitId});
             if (guid == owner_.getPlayerGuid()) {
                 owner_.fireAddonEvent("ACTIONBAR_UPDATE_USABLE", {});
                 owner_.fireAddonEvent("SPELL_UPDATE_USABLE", {});

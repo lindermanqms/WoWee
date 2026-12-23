@@ -3843,6 +3843,8 @@ public:
                                 bool offsetNeedsTransportResolution = false);
     void clearTransportAttachment(uint64_t childGuid);
     std::string guidToUnitId(uint64_t guid) const;
+    std::vector<std::string> unitIdsForGuid(uint64_t guid) const;
+    static const char* powerEventName(uint8_t powerType);
     Unit* getUnitByGuid(uint64_t guid);
     uint64_t resolveOnlineItemGuid(uint32_t itemId) const;
     void rebuildOnlineInventory();

@@ -944,8 +944,16 @@ bool Application::initialize() {
             // own firing.
             // Wire generic game events to addon dispatch
             gameHandler->setAddonEventCallback([this](const std::string& event, const std::vector<std::string>& args) {
-                if (addonManager_ && addonsLoaded_) {
-                    addonManager_->fireEvent(event, args);
+                if (!addonManager_ || !addonsLoaded_) return;
+                addonManager_->fireEvent(event, args);
+                // Raised once per name the unit answers to.
+                if (args.empty() || event.rfind("UNIT_", 0) != 0) return;
+                const uint64_t guid = addons::resolveUnitGuid(gameHandler.get(), args[0]);
+                for (const std::string& id : gameHandler->unitIdsForGuid(guid)) {
+                    if (id == args[0]) continue;
+                    auto aliased = args;
+                    aliased[0] = id;
+                    addonManager_->fireEvent(event, aliased);
                 }
             });
             // How a keybinding reaches the frame that replaced this client's own

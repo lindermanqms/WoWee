@@ -2541,11 +2541,7 @@ void SpellHandler::handleAuraUpdate(network::Packet& packet, bool isAll) {
         mirrorAurasByGuid(data.guid, *auraList);
 
         if (owner_.addonEventCallbackRef()) {
-            std::string unitId;
-            if (data.guid == owner_.getPlayerGuid()) unitId = "player";
-            else if (data.guid == owner_.getTargetGuid()) unitId = "target";
-            else if (data.guid == owner_.focusGuidRef()) unitId = "focus";
-            else if (data.guid == owner_.petGuidRef()) unitId = "pet";
+            const std::string unitId = owner_.guidToUnitId(data.guid);
             if (!unitId.empty()) {
                 owner_.addonEventCallbackRef()("UNIT_AURA", {unitId});
                 // A 1.12 interface listens for this rather than for
@@ -4678,11 +4674,7 @@ void SpellHandler::handleExtraAuraInfo(network::Packet& packet, bool isInit) {
     }
     if (auraList) mirrorAurasByGuid(auraTargetGuid, *auraList);
     if (auraList && owner_.addonEventCallbackRef()) {
-        std::string unitId;
-        if (auraTargetGuid == owner_.getPlayerGuid()) unitId = "player";
-        else if (auraTargetGuid == owner_.getTargetGuid()) unitId = "target";
-        else if (auraTargetGuid == owner_.focusGuidRef()) unitId = "focus";
-        else if (auraTargetGuid == owner_.petGuidRef()) unitId = "pet";
+        const std::string unitId = owner_.guidToUnitId(auraTargetGuid);
         if (!unitId.empty()) owner_.addonEventCallbackRef()("UNIT_AURA", {unitId});
         // The 1.12 name, which carries no unit. See the note at the
         // site that fires it with a comment in full.
@@ -5113,11 +5105,7 @@ void SpellHandler::handleClearExtraAuraInfo(network::Packet& packet) {
         }
         if (auraList) mirrorAurasByGuid(clearGuid, *auraList);
         if (auraList && owner_.addonEventCallbackRef()) {
-            std::string unitId;
-            if (clearGuid == owner_.getPlayerGuid()) unitId = "player";
-            else if (clearGuid == owner_.getTargetGuid()) unitId = "target";
-            else if (clearGuid == owner_.focusGuidRef()) unitId = "focus";
-            else if (clearGuid == owner_.petGuidRef()) unitId = "pet";
+            const std::string unitId = owner_.guidToUnitId(clearGuid);
             if (!unitId.empty()) owner_.addonEventCallbackRef()("UNIT_AURA", {unitId});
             // The 1.12 name, which carries no unit. See the note at the
             // site that fires it with a comment in full.

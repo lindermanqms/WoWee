@@ -957,11 +957,7 @@ bool EntityController::applyUnitFieldsOnCreate(const UpdateBlock& block,
             // Named per power rather than one event: FrameXML registers only
             // the one its bar shows, so a rogue's frame is not woken by every
             // mana tick in the party.
-            static const char* kPowerEvents[7] = {
-                "UNIT_MANA", "UNIT_RAGE", "UNIT_FOCUS", "UNIT_ENERGY",
-                "UNIT_HAPPINESS", "UNIT_RUNIC_POWER", "UNIT_RUNIC_POWER"
-            };
-            if (powerType < 7) emitForUnit(kPowerEvents[powerType]);
+            emitForUnit(GameHandler::powerEventName(powerType));
         } else if (key >= ufi.maxPowerBase && key < ufi.maxPowerBase + 7) {
             unit->setMaxPowerByType(static_cast<uint8_t>(key - ufi.maxPowerBase), val);
             // The maximum a bar is scaled against, which FrameXML redraws on.

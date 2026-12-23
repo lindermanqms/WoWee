@@ -1349,6 +1349,15 @@ void SocialHandler::handleInspectResults(network::Packet& packet) {
                 // paperdoll names.
                 if (e == 0) enchantIds[slot] = enchId;
             }
+            // Random property, who made it and the suffix factor close every
+            // item. Unread, they were taken for the next item's entry, so all
+            // the gear after the first piece was noise.
+            if (!packet.hasRemaining(2)) break;
+            packet.readUInt16();
+            if (!packet.hasFullPackedGuid()) break;
+            packet.readPackedGuid();
+            if (!packet.hasRemaining(4)) break;
+            packet.readUInt32();
         }
     }
 
@@ -2469,7 +2478,7 @@ void SocialHandler::handlePartyMemberStats(network::Packet& packet, bool isFull)
         if (!unitId.empty()) {
             if (updateFlags & (0x0002 | 0x0004)) owner_.addonEventCallbackRef()("UNIT_HEALTH", {unitId});
             if (updateFlags & 0x0040) owner_.addonEventCallbackRef()("UNIT_LEVEL", {unitId});
-            if (updateFlags & (0x0010 | 0x0020)) owner_.addonEventCallbackRef()("UNIT_POWER", {unitId});
+            if (updateFlags & (0x0010 | 0x0020)) owner_.addonEventCallbackRef()(GameHandler::powerEventName(member->powerType), {unitId});
             if (updateFlags & 0x0200) {
                 owner_.addonEventCallbackRef()("UNIT_AURA", {unitId});
                 // The 1.12 name, which carries no unit.

@@ -2164,7 +2164,10 @@ bool GameHandler::applyInventoryFields(const FlatFieldMap& fields) {
 
 uint64_t GameHandler::getInteractNpcGuid() const {
     if (inventoryHandler_) {
-        if (const uint64_t peer = inventoryHandler_->getTradePeerGuid()) return peer;
+        // Only while there is a trade: asking for one names the peer before
+        // the answer, and a refusal leaves it named.
+        if (inventoryHandler_->isTradeOpen() || inventoryHandler_->hasPendingTradeRequest())
+            if (const uint64_t peer = inventoryHandler_->getTradePeerGuid()) return peer;
         if (const uint64_t vendor = getVendorGuid()) return vendor;
     }
     // The trainer, which the list above this function has always named and
@@ -3415,13 +3418,6 @@ Unit* GameHandler::getUnitByGuid(uint64_t guid) {
     return static_cast<Unit*>(entity.get());
 }
 
-std::string GameHandler::guidToUnitId(uint64_t guid) const {
-    if (guid == playerGuid)      return "player";
-    if (guid == targetGuid)      return "target";
-    if (guid == focusGuid)       return "focus";
-    if (guid == petGuid_)        return "pet";
-    return {};
-}
 int GameHandler::findQuestLogSlotIndexFromServer(uint32_t questId) const {
     if (questHandler_) return questHandler_->findQuestLogSlotIndexFromServer(questId);
     return 0;

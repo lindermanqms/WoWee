@@ -392,11 +392,9 @@ network::Packet SetActiveMoverPacket::build(uint64_t guid) {
 
 network::Packet InspectPacket::build(uint64_t targetGuid) {
     network::Packet packet(wireOpcode(Opcode::CMSG_INSPECT));
-    if (isActiveExpansion("classic") || isActiveExpansion("tbc") || isActiveExpansion("turtle")) {
-        packet.writeUInt64(targetGuid);
-    } else {
-        packet.writePackedGuid(targetGuid);
-    }
+    // Eight plain bytes on every expansion. Packed, the server read a guid
+    // nobody has and dropped the request without a word.
+    packet.writeUInt64(targetGuid);
     LOG_DEBUG("Built CMSG_INSPECT: target=0x", std::hex, targetGuid, std::dec);
     return packet;
 }

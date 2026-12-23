@@ -559,6 +559,9 @@ public:
                                 std::array<uint8_t, 19>& invTypes) const;
     void emitAllOtherPlayerEquipment();
     void handleItemQueryResponse(network::Packet& packet);
+    /// Fires LOOT_OPENED for the open corpse once no item on it is still a
+    /// question to the server.
+    void announceLootIfKnown();
 
 private:
     // --- Packet handlers ---
@@ -657,6 +660,7 @@ private:
 
     // ---- Loot state ----
     bool lootWindowOpen_ = false;
+    bool lootAnnouncePending_ = false;  ///< open, and LOOT_OPENED not said yet
     bool autoLoot_ = false;
     bool autoSellGrey_ = false;
     bool autoRepair_ = false;

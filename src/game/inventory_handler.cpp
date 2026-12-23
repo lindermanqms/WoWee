@@ -1171,6 +1171,24 @@ void InventoryHandler::lootMasterGive(uint8_t lootSlot, uint64_t targetGuid) {
     owner_.getSocket()->send(pkt);
 }
 
+void InventoryHandler::announceLootIfKnown() {
+    if (!lootAnnouncePending_ || !lootWindowOpen_) return;
+    // One still asked for will answer, even when it is to say there is none.
+    for (const auto& item : currentLoot_.items) {
+        if (owner_.pendingItemQueriesRef().count(item.itemId) != 0) return;
+    }
+    lootAnnouncePending_ = false;
+    if (owner_.addonEventCallbackRef()) {
+        // Carries whether this loot is being taken automatically. The loot
+        // frame reads it on the path where it could not show itself, and
+        // closes with CloseLoot(autoLoot == 0) - so an absent argument
+        // compares false and tells the server the window opened when it did
+        // not.
+        owner_.addonEventCallbackRef()("LOOT_OPENED", {autoLoot_ ? "1" : "0"});
+        owner_.addonEventCallbackRef()("LOOT_READY", {});
+    }
+}
+
 void InventoryHandler::handleLootResponse(network::Packet& packet) {
     const bool wotlkLoot = isActiveExpansion("wotlk");
     if (!LootResponseParser::parse(packet, currentLoot_, wotlkLoot)) return;
@@ -1188,25 +1206,18 @@ void InventoryHandler::handleLootResponse(network::Packet& packet) {
     }
     lootWindowOpen_ = true;
     if (owner_.lootWindowCallbackRef()) owner_.lootWindowCallbackRef()(true);
-    if (owner_.addonEventCallbackRef()) {
-        // Carries whether this loot is being taken automatically. The loot
-        // frame reads it on the path where it could not show itself, and
-        // closes with CloseLoot(autoLoot == 0) - so an absent argument
-        // compares false and tells the server the window opened when it did
-        // not.
-        owner_.addonEventCallbackRef()("LOOT_OPENED", {autoLoot_ ? "1" : "0"});
-        owner_.addonEventCallbackRef()("LOOT_READY", {});
-    }
+    // The packet names items by number. Announced once they are all known, as
+    // the game does: an interface that draws its rows on this event alone kept
+    // "Item #159" and an empty square for as long as the corpse was open.
+    for (const auto& item : currentLoot_.items) owner_.queryItemInfo(item.itemId, 0);
+    lootAnnouncePending_ = true;
+    announceLootIfKnown();
     if (currentLoot_.lootGuid == lastInteractedGoGuid) {
         lastInteractedGoGuid = 0;
     }
     owner_.clearPendingGameObjectLootOpen(currentLoot_.lootGuid);
     auto& localLoot = localLootState_[currentLoot_.lootGuid];
     localLoot.data = currentLoot_;
-
-    for (const auto& item : currentLoot_.items) {
-        owner_.queryItemInfo(item.itemId, 0);
-    }
 
     if (currentLoot_.gold > 0) {
         if (owner_.getState() == WorldState::IN_WORLD && owner_.getSocket()) {
@@ -4442,6 +4453,7 @@ void InventoryHandler::handleItemQueryResponse(network::Packet& packet) {
             // mask it off so we can still clear the pending query by entry ID.
             uint32_t rawEntry = packet.readUInt32() & ~0x80000000u;
             owner_.pendingItemQueriesRef().erase(rawEntry);
+            announceLootIfKnown();
         }
         LOG_WARNING("handleItemQueryResponse: parse failed, size=", packet.getSize());
         return;
@@ -4453,6 +4465,7 @@ void InventoryHandler::handleItemQueryResponse(network::Packet& packet) {
               " class=", data.itemClass, " subClass=", data.subClass,
               " invType=", data.inventoryType, " valid=", data.valid);
 
+    if (!data.valid) announceLootIfKnown();
     if (data.valid) {
         owner_.itemInfoCacheRef()[data.entry] = data;
         rebuildOnlineInventory();
@@ -4491,6 +4504,8 @@ void InventoryHandler::handleItemQueryResponse(network::Packet& packet) {
                     {std::to_string(coinSlots + static_cast<int>(i) + 1)});
             }
         }
+
+        announceLootIfKnown();
 
         // An objective that had no name for what it asks for now has one.
         //
@@ -4625,6 +4640,15 @@ void InventoryHandler::handleItemQueryResponse(network::Packet& packet) {
         }
         if (reemitCount > 0) {
             LOG_DEBUG("Re-emitted equipment for ", reemitCount, " players after resolving entry=", resolvedEntry);
+        }
+        // The inspect window drew its slots when the gear arrived, which is
+        // before a piece this client has never seen has a name or an icon.
+        if (owner_.addonEventCallbackRef()) {
+            for (const auto& [guid, entries] : owner_.inspectedPlayerItemEntriesRef()) {
+                if (std::find(entries.begin(), entries.end(), resolvedEntry) == entries.end()) continue;
+                const std::string unit = owner_.guidToUnitId(guid);
+                if (!unit.empty()) owner_.addonEventCallbackRef()("UNIT_INVENTORY_CHANGED", {unit});
+            }
         }
         // Same for inspect-based entries
         if (owner_.playerEquipmentCallbackRef()) {
@@ -5894,6 +5918,10 @@ void InventoryHandler::initiateTrade(uint64_t targetGuid) {
         return;
     }
 
+    // The server never says who, only that the window opened.
+    tradePeerGuid_ = targetGuid;
+    const std::string& known = owner_.lookupName(targetGuid);
+    tradePeerName_ = known.empty() ? "Unknown" : known;
     auto packet = InitiateTradePacket::build(targetGuid);
     owner_.getSocket()->send(packet);
     owner_.addSystemChatMessage("Requesting trade with target.");

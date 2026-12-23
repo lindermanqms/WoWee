@@ -529,6 +529,7 @@ void GameHandler::updateTimers(float deltaTime) {
         if (!pendingItemQueries_.empty()) {
             LOG_DEBUG("Clearing ", pendingItemQueries_.size(), " stale pending item queries");
             pendingItemQueries_.clear();
+            if (inventoryHandler_) inventoryHandler_->announceLootIfKnown();
         }
     }
 
