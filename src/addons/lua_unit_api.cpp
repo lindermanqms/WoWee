@@ -3257,7 +3257,9 @@ void registerUnitLuaAPI(lua_State* L) {
                 case ONE_HAND:   fits = (slot == 16 || slot == 17); break;
                 case MAIN_HAND: case TWO_HAND: fits = (slot == 16); break;
                 case SHIELD: case OFF_HAND: case HOLDABLE: fits = (slot == 17); break;
-                case RANGED_BOW: case RANGED_GUN: case THROWN: fits = (slot == 18); break;
+                case RANGED_BOW: case RANGED_GUN: case THROWN:
+                case 28:  // INVTYPE_RELIC (libram, idol, totem, sigil)
+                    fits = (slot == 18); break;
                 case TABARD:     fits = (slot == 19); break;
                 default:         fits = false; break;
             }
