@@ -2437,11 +2437,12 @@ void registerActionLuaAPI(lua_State* L) {
             const uint32_t spellId = action;
             if (spellId == 0) { return luaReturnNil(L); }
             const std::string& name = gh->getSpellName(spellId);
+            if (name.empty()) { return luaReturnNil(L); }
             const std::string iconPath = gh->getSpellIconPath(spellId);
-            lua_pushstring(L, name.empty() ? "Unknown" : name.c_str());
+            lua_pushstring(L, name.c_str());
             lua_pushstring(L, "");
-            lua_pushstring(L, iconPath.empty() ? "Interface\\Icons\\INV_Misc_QuestionMark"
-                                               : iconPath.c_str());
+            if (!iconPath.empty()) lua_pushstring(L, iconPath.c_str());
+            else lua_pushnil(L);
             lua_pushboolean(L, 0);                                      // isToken
             // A pet spell is never "active" - that is the checked ring, which
             // belongs to the stance. Reading the autocast bits as active put

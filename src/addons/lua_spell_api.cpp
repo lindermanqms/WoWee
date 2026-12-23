@@ -822,8 +822,9 @@ static int lua_GetSpellBookItemName(lua_State* L) {
         if (idx <= static_cast<int>(tab.spellIds.size())) {
             uint32_t spellId = tab.spellIds[idx - 1];
             const std::string& name = gh->getSpellName(spellId);
+            if (name.empty()) { return luaReturnNil(L); }
             const std::string& rank = gh->getSpellRank(spellId);
-            lua_pushstring(L, name.empty() ? "Unknown" : name.c_str());
+            lua_pushstring(L, name.c_str());
             lua_pushstring(L, rank.c_str()); // subName/rank
             return 2;
         }
@@ -852,8 +853,9 @@ static int lua_GetSpellName(lua_State* L) {
     const uint32_t id = spellIdForCall(L, gh);
     if (id == 0) { return luaReturnNil(L); }
     const std::string& name = gh->getSpellName(id);
+    if (name.empty()) { return luaReturnNil(L); }
     const std::string& rank = gh->getSpellRank(id);
-    lua_pushstring(L, name.empty() ? "Unknown" : name.c_str());
+    lua_pushstring(L, name.c_str());
     lua_pushstring(L, rank.c_str());
     return 2;
 }
