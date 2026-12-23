@@ -2352,8 +2352,10 @@ void registerActionLuaAPI(lua_State* L) {
                 lua_pushboolean(L, 0);
                 return 1;
             }
-            const uint32_t spellId = gh->getPetActionSlot(index - 1) & 0x00FFFFFF;
-            lua_pushboolean(L, spellId != 0 ? 1 : 0);
+            const uint32_t packed = gh->getPetActionSlot(index - 1);
+            // Command::kStay and Reaction::kPassive both have action id 0, so
+            // check the full packed slot rather than only the low 24 bits.
+            lua_pushboolean(L, packed != 0 ? 1 : 0);
             return 1;
         }},
                 // GetPetActionInfo(index) →
@@ -2525,8 +2527,9 @@ void registerActionLuaAPI(lua_State* L) {
             int index = static_cast<int>(luaL_checknumber(L, 1));
             if (!gh || !gh->hasPet() || index < 1 || index > game::GameHandler::PET_ACTION_BAR_SLOTS) return 0;
             uint32_t packed = gh->getPetActionSlot(index - 1);
-            uint32_t spellId = packed & 0x00FFFFFF;
-            if (spellId != 0) {
+            // Command::kStay and Reaction::kPassive both have action id 0, so
+            // check the full packed slot rather than only the low 24 bits.
+            if (packed != 0) {
                 // CastPetAction(action, unit) - the unit is what a click-cast
                 // binding on a unit frame passes, and dropping it sent the pet
                 // at whatever was targeted instead of what was clicked. The
@@ -2548,7 +2551,8 @@ void registerActionLuaAPI(lua_State* L) {
             int index = static_cast<int>(luaL_checknumber(L, 1));
             if (!gh || !gh->hasPet() || index < 1 || index > game::GameHandler::PET_ACTION_BAR_SLOTS) return 0;
             uint32_t packed = gh->getPetActionSlot(index - 1);
-            uint32_t spellId = packed & 0x00FFFFFF;
+            if (!game::pet::isPetSpellAction(packed)) return 0;
+            uint32_t spellId = game::pet::petActionId(packed);
             if (spellId != 0) gh->togglePetSpellAutocast(spellId);
             return 0;
         }},
