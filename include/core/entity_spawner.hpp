@@ -394,9 +394,6 @@ private:
     // Creature display lookup building
     void buildCreatureDisplayLookups();
 
-    // Weapon M2 loading helper
-    bool loadWeaponM2(const std::string& m2Path, pipeline::M2Model& outModel);
-
     // GameObject display lookups
     std::unordered_map<uint32_t, std::string> gameObjectDisplayIdToPath_;
     bool gameObjectLookupsBuilt_ = false;
@@ -472,6 +469,15 @@ private:
     /// at most once. Returns modelId == 0 when no candidate yields a valid model.
     CachedAttachmentModel getOrLoadAttachmentModel(
         const std::vector<std::string>& candidatePaths, const std::string& texturePath);
+    /// What a player's helm, shoulder and hand slots hang on the skeleton. Every
+    /// point is listed; one with no model paths has nothing on it.
+    struct ItemAttachment {
+        uint32_t attachmentId = 0;
+        std::vector<std::string> modelPaths;  // most specific first
+        std::string texturePath;
+    };
+    std::vector<ItemAttachment> resolvePlayerItemAttachments(
+        const std::array<uint32_t, 19>& displayInfoIds, uint8_t raceId, uint8_t genderId) const;
 
     std::unordered_map<uint32_t, uint32_t> displayIdModelCache_;
     std::unordered_set<uint32_t> displayIdTexturesApplied_;

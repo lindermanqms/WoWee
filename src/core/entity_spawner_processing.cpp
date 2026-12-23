@@ -2172,13 +2172,5 @@ void EntitySpawner::despawnGameObject(uint64_t guid) {
     LOG_DEBUG("Despawned gameobject: guid=0x", std::hex, guid, std::dec);
 }
 
-bool EntitySpawner::loadWeaponM2(const std::string& m2Path, pipeline::M2Model& outModel) {
-    // pipeline/m2_asset_loader.hpp. This copy did not name the model after its
-    // path, so a weapon loaded here was a model nothing downstream could
-    // identify.
-    return pipeline::loadM2WithSkin(*assetManager_, m2Path, outModel);
-}
-
-
 } // namespace core
 } // namespace wowee
