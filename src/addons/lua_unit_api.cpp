@@ -1,5 +1,6 @@
 // lua_unit_api.cpp - Unit query, stats, party/raid, and player state Lua API bindings.
 // Extracted from lua_engine.cpp as part of §5.1 (Tame LuaEngine).
+#include "game/attack_power.hpp"
 #include "game/shapeshift_forms.hpp"
 #include "game/bg_score_defs.hpp"
 #include "addons/lua_api_helpers.hpp"
@@ -956,14 +957,15 @@ static int lua_GetSpellBonusHealing(lua_State* L) {
 }
 
 // GetMeleeHaste / GetAttackPowerForStat stubs for addon compat
-static int lua_GetAttackPower(lua_State* L) {
+static int lua_GetAttackPowerForStat(lua_State* L) {
     auto* gh = getGameHandler(L);
-    int32_t ap = gh ? gh->getMeleeAttackPower() : 0;
-    if (ap < 0) ap = 0;
-    lua_pushnumber(L, ap);  // base
-    lua_pushnumber(L, 0);   // posBuff
-    lua_pushnumber(L, 0);   // negBuff
-    return 3;
+    if (!gh) return luaReturnZero(L);
+    const int statIndex = static_cast<int>(luaL_optinteger(L, 1, 0));
+    const double statValue = luaL_optnumber(L, 2, 0.0);
+    lua_pushnumber(L, game::attackPowerForStat(
+                          gh->getPlayerClass(), gh->getShapeshiftFormId(),
+                          statIndex, statValue));
+    return 1;
 }
 
 static int lua_GetRangedAttackPower(lua_State* L) {
@@ -2610,7 +2612,7 @@ void registerUnitLuaAPI(lua_State* L) {
                 {"GetCombatRating",     lua_GetCombatRating},
                 {"GetSpellBonusDamage", lua_GetSpellBonusDamage},
                 {"GetSpellBonusHealing", lua_GetSpellBonusHealing},
-                {"GetAttackPowerForStat", lua_GetAttackPower},
+                {"GetAttackPowerForStat", lua_GetAttackPowerForStat},
                 {"GetRangedAttackPower",  lua_GetRangedAttackPower},
                 {"IsInGroup",     lua_IsInGroup},
                 {"IsInRaid",      lua_IsInRaid},
