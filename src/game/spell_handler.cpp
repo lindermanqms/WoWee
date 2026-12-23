@@ -5258,7 +5258,7 @@ void SpellHandler::handleResumeCastBar(network::Packet& packet) {
     uint32_t spellId   = packet.readUInt32();
     uint32_t remainMs  = packet.readUInt32();
     uint32_t totalMs   = packet.readUInt32();
-    if (totalMs > 0) {
+    if (totalMs > 0 && spellId != 0) {
         if (caster == owner_.getPlayerGuid()) {
             casting_            = true;
             castIsChannel_      = false;
@@ -5286,7 +5286,7 @@ void SpellHandler::handleChannelStart(network::Packet& packet) {
     if (!packet.hasRemaining(8)) return;
     uint32_t chanSpellId = packet.readUInt32();
     uint32_t chanTotalMs = packet.readUInt32();
-    if (chanTotalMs > 0 && chanCaster != 0) {
+    if (chanTotalMs > 0 && chanCaster != 0 && chanSpellId != 0) {
         if (chanCaster == owner_.getPlayerGuid()) {
             casting_            = true;
             castIsChannel_      = true;

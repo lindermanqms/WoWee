@@ -621,7 +621,7 @@ static int lua_UnitCastInfo(lua_State* L, bool wantChannel) {
         interruptible = state->interruptible;
     }
 
-    if (!isCasting) { return luaReturnNil(L); }
+    if (!isCasting || spellId == 0) { return luaReturnNil(L); }
 
     // UnitCastingInfo: only returns for non-channel casts
     // UnitChannelInfo: only returns for channels
@@ -629,6 +629,15 @@ static int lua_UnitCastInfo(lua_State* L, bool wantChannel) {
 
     // Spell name + icon
     const std::string& name = gh->getSpellName(spellId);
+    if (name.empty()) {
+        static std::set<uint32_t> saidNoCastName;
+        if (saidNoCastName.insert(spellId).second) {
+            LOG_WARNING("Cast spell ", spellId, " on ", uidStr,
+                        " has no Spell.dbc row; returning nil from ",
+                        wantChannel ? "UnitChannelInfo" : "UnitCastingInfo");
+        }
+        return luaReturnNil(L);
+    }
     std::string iconPath = gh->getSpellIconPath(spellId);
 
     // Time values in milliseconds (WoW API convention)
@@ -646,7 +655,7 @@ static int lua_UnitCastInfo(lua_State* L, bool wantChannel) {
     // icon path as the bar's text, a timestamp as the texture, and a boolean as
     // endTime - then computed (endTime - startTime) and raised, which is why no
     // cast bar was ever drawn rather than a wrong one.
-    lua_pushstring(L, name.empty() ? "Unknown" : name.c_str()); // name
+    lua_pushstring(L, name.c_str());                             // name
     const std::string& rank = gh->getSpellRank(spellId);
     lua_pushstring(L, rank.c_str());                             // nameSubtext
     // What the bar is labelled with, which is the third value and not the
@@ -657,9 +666,9 @@ static int lua_UnitCastInfo(lua_State* L, bool wantChannel) {
     // The spell's own name, because that is what this is for every spell. It
     // differs only for a trade skill, where the real client puts the item
     // being made here, and this client has no such cast in flight to name.
-    lua_pushstring(L, name.empty() ? "Unknown" : name.c_str()); // text
+    lua_pushstring(L, name.c_str());                             // text
     if (!iconPath.empty()) lua_pushstring(L, iconPath.c_str());
-    else lua_pushstring(L, "Interface\\Icons\\INV_Misc_QuestionMark");  // texture
+    else lua_pushnil(L);                                         // texture
     lua_pushnumber(L, startTimeMs);                              // startTime (ms)
     lua_pushnumber(L, endTimeMs);                                // endTime (ms)
     lua_pushboolean(L, gh->isProfessionSpell(spellId) ? 1 : 0); // isTradeSkill
