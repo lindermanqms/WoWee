@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/coordinates.hpp"
+#include "rendering/stream_budget.hpp"
 #include "pipeline/adt_loader.hpp"
 #include "pipeline/terrain_mesh.hpp"
 #include "pipeline/m2_loader.hpp"
@@ -361,10 +362,10 @@ public:
     void processOneReadyTile();
 
     /** Process a bounded batch of ready tiles with async GPU upload (no sync wait) */
-    void processReadyTiles();
+    void processReadyTiles(float budgetMs = StreamBudget::kOnFootMs);
 
     /** Unload a bounded batch of distant tiles queued by streamTiles() (no frame-spike) */
-    void processPendingUnloads();
+    void processPendingUnloads(float budgetMs);
 
 private:
     /**
@@ -439,6 +440,7 @@ private:
     float timeSinceLastUpdate = 0.0f;
     float proactiveStreamTimer_ = 0.0f;
     bool taxiStreamingMode_ = false;
+    StreamBudget streamBudget_;
     bool isCustomZone_ = false;
 
     // Collision data for custom zones (loaded from WOC files)

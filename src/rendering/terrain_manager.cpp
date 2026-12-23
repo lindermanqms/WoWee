@@ -227,17 +227,17 @@ void TerrainManager::update(const Camera& camera, float deltaTime) {
         }
     }
 
-    // Always process ready tiles each frame (GPU uploads from background thread)
-    // Time-budgeted internally to prevent frame spikes.
+    // Always process ready tiles each frame (GPU uploads from background thread),
+    // then drain pending unloads with what is left of the same budget. Each does
+    // at least one step, so neither queue can stop.
+    const float budgetMs = streamBudget_.next(deltaTime, taxiStreamingMode_);
     const auto tReconcile = clock::now();
     reconcileMs = elapsedMs(tStart, tReconcile);
-    processReadyTiles();
+    processReadyTiles(StreamBudget::loadShare(budgetMs, !pendingUnloadQueue_.empty()));
     readyMs = elapsedMs(tReconcile, clock::now());
 
-    // Always drain a bounded batch of pending unloads each frame - same
-    // frame-spike rationale as processReadyTiles() above.
     const auto tUnloadStart = clock::now();
-    processPendingUnloads();
+    processPendingUnloads(budgetMs - readyMs);
     unloadMs = elapsedMs(tUnloadStart, clock::now());
 
     timeSinceLastUpdate += deltaTime;
@@ -1431,7 +1431,7 @@ void TerrainManager::workerLoop() {
     LOG_INFO("Terrain worker thread stopped");
 }
 
-void TerrainManager::processReadyTiles() {
+void TerrainManager::processReadyTiles(float budgetMs) {
     ZoneScopedN("TerrainManager::processReadyTiles");
     // Move newly ready tiles into the finalizing deque.
     // Keep them in pendingTiles so streamTiles() won't re-enqueue them.
@@ -1460,21 +1460,17 @@ void TerrainManager::processReadyTiles() {
     // a fence, but DON'T wait.  The fence is polled on subsequent frames.
     // This eliminates the main-thread stall from vkWaitForFences entirely.
     //
-    // Time-budgeted: yield after 3ms to prevent main-loop stalls. Each
+    // Time-budgeted: yield after budgetMs to prevent main-loop stalls. Each
     // advanceFinalization step is designed to be small, but texture uploads
     // and M2 model loads can occasionally spike. The budget ensures we
     // spread heavy tiles across multiple frames instead of blocking.
     const auto budgetStart = std::chrono::steady_clock::now();
-    // Half of what is left of a 60 FPS frame, not all of it, while on foot.
-    const float budgetMs = taxiStreamingMode_ ? 16.0f : 3.0f;
 
     if (vkCtx) vkCtx->beginUploadBatch();
 
-    // The budget is checked between steps, so it bounds how many run - not how
-    // long one takes. Most phases handle a single model per call, but TERRAIN
-    // uploads a whole tile's chunks and textures, and the INSTANCES phases build
-    // every instance at once, so one step can overrun the whole budget on its
-    // own. Name the phase when it does, rather than leaving one opaque number.
+    // Each step is given what is left and stops where it can, but one model or
+    // one texture is not divided and can overrun the budget on its own. Name
+    // the phase when it does, rather than leaving one opaque number.
     auto phaseName = [](FinalizationPhase p) {
         switch (p) {
             case FinalizationPhase::TERRAIN:       return "TERRAIN";
@@ -1506,7 +1502,7 @@ void TerrainManager::processReadyTiles() {
         // long as the player keeps walking - seventeen lines in a minute here,
         // saying the same thing about the same phase. What is worth a line is
         // a new worst case.
-        if (stepMs > budgetMs) {
+        if (stepMs > std::max(budgetMs, StreamBudget::kOnFootMs)) {
             static std::unordered_map<int, float> worstByPhase;
             const int phaseKey = static_cast<int>(phaseBefore);
             auto it = worstByPhase.find(phaseKey);
@@ -1530,19 +1526,16 @@ void TerrainManager::processReadyTiles() {
     if (vkCtx) vkCtx->endUploadBatch();  // Async - submits but doesn't wait
 }
 
-void TerrainManager::processPendingUnloads() {
+void TerrainManager::processPendingUnloads(float budgetMs) {
     ZoneScopedN("TerrainManager::processPendingUnloads");
     if (pendingUnloadQueue_.empty()) return;
 
     // Time-budgeted rather than count-capped (see pendingUnloadQueue_'s comment) so
     // throughput scales with whatever time is actually available this frame instead
     // of a fixed tile count that can't keep pace when frame rate drops or the queue
-    // is unusually large (e.g. after a long, fast taxi flight). Taxi mode gets a
-    // larger budget, matching processReadyTiles()'s existing taxi-aware budget.
+    // is unusually large (e.g. after a long, fast taxi flight). What loading left
+    // of the frame's budget, which may be nothing: one step runs regardless.
     const auto budgetStart = std::chrono::steady_clock::now();
-    // Small while few wait, or crossing into a tile was a 20 ms frame for each
-    // one left behind; the full budget once they pile up.
-    const float budgetMs = taxiStreamingMode_ ? 16.0f : (pendingUnloadQueue_.size() > 12 ? 8.0f : 2.0f);
     const auto spentMs = [&] {
         return std::chrono::duration<float, std::milli>(
             std::chrono::steady_clock::now() - budgetStart).count();

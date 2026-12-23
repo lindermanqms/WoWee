@@ -2027,6 +2027,12 @@ wowee_add_test(test_helper_creature_models
 wowee_add_test(test_terrain_slope_limit
     SOURCES test_terrain_slope_limit.cpp)
 
+# ── test_stream_budget ──────────────────────────────────────
+# The time a frame gives to loading and unloading terrain, one amount for
+# both. With one each they added up on the frames that cross a tile border.
+wowee_add_test(test_stream_budget
+    SOURCES test_stream_budget.cpp)
+
 # ── test_particle_density_floor ─────────────────────────────
 # Particle density against the floor that holds a flame together. Applying
 # the setting after the floor instead of before it takes every candle in the
