@@ -114,7 +114,7 @@ void AuthScreen::seedKnownServers() {
         const char* expansionId;
     };
     static constexpr Known kKnown[] = {
-        {"ChromieCraft", "logon.chromiecraft.com", 3724, "wotlk"},
+        {"Local", "127.0.0.1", 3724, "wotlk"},
     };
 
     for (const Known& k : kKnown) {
