@@ -23,6 +23,10 @@ void registerInterfaceFace(const std::string& pathOrName, ImFont* font);
 /// in which case the caller should draw with whatever it was already using.
 ImFont* interfaceFace(const std::string& pathOrName);
 
+/// The width a string with colour codes and inline pictures is drawn at, its
+/// longest line where it has several.
+float interfaceMarkupWidth(const std::string& text, ImFont* font, float size);
+
 /// How wide a piece of text is, in interface units.
 ///
 /// The one answer to that question. It was asked twice with two different

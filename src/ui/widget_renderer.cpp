@@ -397,9 +397,7 @@ void WidgetRenderer::sizeFontStringWidget(Widget* w) {
         return;
     }
 
-    const ImVec2 measured =
-        runFont->CalcTextSizeA(size, FLT_MAX, 0.0f, strippedText(w->text).c_str());
-    w->width = measured.x;
+    w->width = interfaceMarkupWidth(w->text, runFont, size);
     // As tall as the lines it holds. A label sized by its own text can
     // still be several lines: |n breaks one at any width, and giving it a
     // single line's height put whatever anchors below it over the top of
@@ -2411,6 +2409,13 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
         const float x1 = (w->left + w->rectW) * s;
         const float y1 = screenH - w->bottom * s;
 
+        if (w->mapPicture != 0) {
+            const auto uv = [&](int c) { return ImVec2(w->mapCorners[c][0], w->mapCorners[c][1]); };
+            dl->AddImageQuad(reinterpret_cast<ImTextureID>(reinterpret_cast<VkDescriptorSet>(w->mapPicture)),
+                             ImVec2(x0, y0), ImVec2(x1, y0), ImVec2(x1, y1), ImVec2(x0, y1),
+                             uv(0), uv(1), uv(2), uv(3));
+        }
+
         // Pixels per unit for what is drawn *inside* this widget: the
         // interface's scale, and the frame's own scale on top of it.
         //
@@ -3037,6 +3042,9 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
             ImVec2 extent =
                 font ? font->CalcTextSizeA(size, FLT_MAX, 0.0f, measured.c_str())
                      : ImGui::CalcTextSize(measured.c_str());
+            // Inline pictures take room too: a right-aligned "500 <coin>" placed by
+            // its letters alone hangs its coin outside the box.
+            if (font) extent.x = interfaceMarkupWidth(w->text, font, size);
             // Counted even when nothing wraps: |n is a line break at any
             // width, so a label with one in it is two lines tall whether or
             // not it is also being broken to fit.

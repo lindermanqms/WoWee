@@ -3275,6 +3275,18 @@ int lua_Region_GetNumPoints(lua_State* L) {
     return 1;
 }
 
+/// The only masks in use are the round default and a plain white square, so it
+/// is the name that says which this is.
+int lua_Minimap_SetMaskTexture(lua_State* L) {
+    if (auto* w = widgetOf(L, 1)) {
+        std::string path = luaL_optstring(L, 2, "");
+        std::transform(path.begin(), path.end(), path.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        w->squareMask = !path.empty() && path.find("minimapmask") == std::string::npos;
+    }
+    return 0;
+}
+
 // Minimap zoom. Five levels, as in WoW, and the level is kept on the widget so
 // the buttons that step it can read back what they set - Minimap_Update
 // compares GetZoom() against GetZoomLevels() - 1 to decide whether to grey the
@@ -3282,7 +3294,7 @@ int lua_Region_GetNumPoints(lua_State* L) {
 int lua_Minimap_SetZoom(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
         int z = static_cast<int>(luaL_optnumber(L, 2, 0));
-        w->zoomLevel = (z < 0) ? 0 : (z > 4 ? 4 : z);
+        w->zoomLevel = (z < 0) ? 0 : (z > 5 ? 5 : z);
         // And kept, because the player set it by using the map rather than by
         // setting a setting, and it was gone at every start: the ring came back
         // at its widest however far in it had been left. Written to the CVar
@@ -3305,7 +3317,7 @@ int lua_Minimap_GetZoom(lua_State* L) {
 }
 int lua_Minimap_GetZoomLevels(lua_State* L) {
     (void)L;
-    lua_pushnumber(L, 5);
+    lua_pushnumber(L, 6);
     return 1;
 }
 /// Minimap_OnClick's whole body: a click inside the circle pings that spot for
@@ -4797,12 +4809,40 @@ int lua_Frame_SetBackdrop(lua_State* L) {
     return 0;
 }
 
+int lua_Frame_GetBackdrop(lua_State* L) {
+    const auto* w = widgetOf(L, 1);
+    if (!w || !w->hasBackdrop) return 0;
+    lua_newtable(L);
+    const auto str = [L](const char* key, const std::string& v) {
+        if (v.empty()) return;
+        lua_pushstring(L, v.c_str());
+        lua_setfield(L, -2, key);
+    };
+    const auto num = [L](const char* key, float v) {
+        lua_pushnumber(L, v);
+        lua_setfield(L, -2, key);
+    };
+    str("bgFile", w->bgFile);
+    str("edgeFile", w->edgeFile);
+    num("edgeSize", w->edgeSize);
+    num("tileSize", w->edgeSize);
+    lua_pushboolean(L, w->tileBackground);
+    lua_setfield(L, -2, "tile");
+    lua_newtable(L);
+    num("left", w->insetLeft);
+    num("right", w->insetRight);
+    num("top", w->insetTop);
+    num("bottom", w->insetBottom);
+    lua_setfield(L, -2, "insets");
+    return 1;
+}
+
 int lua_Frame_SetBackdropColor(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
         w->backdropColor[0] = static_cast<float>(luaL_optnumber(L, 2, 1.0));
         w->backdropColor[1] = static_cast<float>(luaL_optnumber(L, 3, 1.0));
         w->backdropColor[2] = static_cast<float>(luaL_optnumber(L, 4, 1.0));
-        w->backdropColor[3] = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+        w->backdropColor[3] = lua_isnumber(L, 5) ? static_cast<float>(lua_tonumber(L, 5)) : 1.0f;
     }
     return 0;
 }
@@ -4812,7 +4852,8 @@ int lua_Frame_SetBackdropBorderColor(lua_State* L) {
         w->borderColor[0] = static_cast<float>(luaL_optnumber(L, 2, 1.0));
         w->borderColor[1] = static_cast<float>(luaL_optnumber(L, 3, 1.0));
         w->borderColor[2] = static_cast<float>(luaL_optnumber(L, 4, 1.0));
-        w->borderColor[3] = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+        // SetBackdropBorderColor(GetItemQualityColor(q)) passes a "|cff" string here.
+        w->borderColor[3] = lua_isnumber(L, 5) ? static_cast<float>(lua_tonumber(L, 5)) : 1.0f;
     }
     return 0;
 }
@@ -6393,6 +6434,7 @@ void LuaEngine::registerCoreAPI() {
         {"IsObjectType",    lua_Region_IsObjectType},
         {"GetPoint",        lua_Region_GetPoint},
         {"SetZoom",         lua_Minimap_SetZoom},
+        {"SetMaskTexture",  lua_Minimap_SetMaskTexture},
         {"GetZoom",         lua_Minimap_GetZoom},
         {"GetZoomLevels",   lua_Minimap_GetZoomLevels},
         {"PingLocation",    lua_Minimap_PingLocation},
@@ -6449,6 +6491,7 @@ void LuaEngine::registerCoreAPI() {
         {"SetBackdrop",           lua_Frame_SetBackdrop},
         {"SetBackdropColor",      lua_Frame_SetBackdropColor},
         {"SetBackdropBorderColor",lua_Frame_SetBackdropBorderColor},
+        {"GetBackdrop",      lua_Frame_GetBackdrop},
         {"GetBackdropColor", lua_Frame_GetBackdropColor},
         {"GetBackdropBorderColor", lua_Frame_GetBackdropBorderColor},
         {"SetMinMaxValues",       lua_StatusBar_SetMinMaxValues},
@@ -7039,7 +7082,15 @@ void LuaEngine::registerCoreAPI() {
         "function mt:SetID(id) self.__id = id end\n"
         "function mt:GetID() return self.__id or 0 end\n"
         "function mt:GetScrollChild() return self.__scrollChild end\n"
-        "function mt:SetFontString(fs) self.__fontString = fs end\n"
+        // A template names its font before its <ButtonText> is built, so a label
+        // arriving without a font of its own takes the button's.
+        "function mt:SetFontString(fs)\n"
+        "    self.__fontString = fs\n"
+        "    local font = rawget(self, '__GetNormalFontObject')\n"
+        "    if fs and font and font[1] and not fs:GetFontObject() then\n"
+        "        self:SetNormalFontObject(font[1])\n"
+        "    end\n"
+        "end\n"
         // Made on demand when a button is asked for one it has not been
         // given. Every button has a font string in the real client, and
         // FrameXML assumes it: FCF_SetTabColor does
@@ -7170,7 +7221,7 @@ void LuaEngine::registerCoreAPI() {
         "CreateTexture=1,CreateTitleRegion=1,CycleVariation=1,Disable=1,\n"
         "Dress=1,Enable=1,EnableKeyboard=1,EnableMouse=1,EnableMouseWheel=1,\n"
         "EnableSubtitles=1,FadeOut=1,Free=1,GetAlpha=1,GetAnchorType=1,GetAttribute=1,\n"
-        "GetBackdrop=1,GetBottom=1,GetButtonState=1,GetCenter=1,GetChecked=1,\n"
+        "GetBottom=1,GetButtonState=1,GetCenter=1,GetChecked=1,\n"
         "GetCheckedTexture=1,GetChildList=1,GetChildren=1,\n"
         "GetCursorPosition=1,GetDisabledCheckedTexture=1,\n"
         "GetDisabledTexture=1,GetDrawLayer=1,GetEffectiveAttribute=1,\n"

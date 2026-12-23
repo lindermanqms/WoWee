@@ -86,12 +86,36 @@ float interfaceFontSize(float fontHeight) {
     return (ImGui::GetCurrentContext() != nullptr) ? ImGui::GetFontSize() : 12.0f;
 }
 
+float interfaceMarkupWidth(const std::string& text, ImFont* font, float size) {
+    // What is drawn, not what is written: colour codes take no room and an
+    // inline picture takes its own. Ending "500|TGoldIcon:12:12|t" at a window's
+    // edge puts the coin outside it otherwise.
+    float widest = 0.0f, line = 0.0f;
+    for (const auto& run : parseMarkup(text)) {
+        if (!run.texture.empty()) {
+            line += run.texWidth > 0.0f ? run.texWidth : run.texHeight > 0.0f ? run.texHeight : size;
+        } else {
+            std::size_t at = 0;
+            while (true) {
+                const std::size_t brk = run.text.find('\n', at);
+                const std::string piece = run.text.substr(at, brk == std::string::npos ? brk : brk - at);
+                line += font->CalcTextSizeA(size, FLT_MAX, 0.0f, piece.c_str()).x;
+                if (brk == std::string::npos) break;
+                widest = std::max(widest, line);
+                line = 0.0f;
+                at = brk + 1;
+            }
+        }
+    }
+    return std::max(widest, line);
+}
+
 float interfaceTextWidth(const std::string& text, const std::string& fontFace,
                          float fontHeight) {
     if (text.empty()) return 0.0f;
     const float size = interfaceFontSize(fontHeight);
     if (ImFont* font = interfaceFaceOrDefault(fontFace)) {
-        return font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str()).x;
+        return interfaceMarkupWidth(text, font, size);
     }
     // No context yet - during the FrameXML load there may be no frame in
     // flight to ask. An estimate is far better than nothing: the alternative

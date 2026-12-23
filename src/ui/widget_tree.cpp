@@ -588,10 +588,18 @@ void WidgetTree::shiftExplicitLevels(uint32_t id, int delta) {
     }
 }
 
+bool WidgetTree::isInside(const Widget& w, uint32_t ancestor) const {
+    for (const Widget* p = get(w.parent); p; p = get(p->parent)) {
+        if (p->id == ancestor) return true;
+    }
+    return false;
+}
+
 void WidgetTree::raise(uint32_t id) {
     Widget* w = get(id);
     if (!w) return;
-    // The highest of the *others*, not of everything including this frame.
+    // The highest of the *others*, not of everything including this frame or
+    // what is inside it, which comes along.
     //
     // Seeded with w->effLevel, a frame already on top still came out one
     // higher, so every call added one whether or not anything was above it -
@@ -602,7 +610,7 @@ void WidgetTree::raise(uint32_t id) {
     for (const Widget& other : widgets_) {
         if (other.id == 0 || other.id == id) continue;
         if (other.effStrata != w->effStrata) continue;
-        if (other.effLevel > highest) highest = other.effLevel;
+        if (other.effLevel > highest && !isInside(other, id)) highest = other.effLevel;
     }
     // Already above everything: raising is what was asked for and it is
     // already true, so leave the level alone. Raise has to be idempotent or
@@ -613,6 +621,9 @@ void WidgetTree::raise(uint32_t id) {
     const int newLevel = highest + 1;
     shiftExplicitLevels(id, newLevel - w->effLevel);
     w->level = newLevel;
+    // Now, not at the next layout: showing a panel raises it twice in a row, and
+    // the second would move its children again by a distance already covered.
+    w->effLevel = newLevel;
     w->levelExplicit = true;
 }
 
@@ -627,7 +638,7 @@ void WidgetTree::lower(uint32_t id) {
     for (const Widget& other : widgets_) {
         if (other.id == 0 || other.id == id) continue;
         if (other.effStrata != w->effStrata) continue;
-        if (other.effLevel < lowest) lowest = other.effLevel;
+        if (other.effLevel < lowest && !isInside(other, id)) lowest = other.effLevel;
     }
     if (lowest == INT_MAX || w->effLevel < lowest) return;
     // Never below zero: a negative level sorts under the root and the frame
@@ -635,6 +646,7 @@ void WidgetTree::lower(uint32_t id) {
     const int newLevel = (lowest > 0) ? lowest - 1 : 0;
     shiftExplicitLevels(id, newLevel - w->effLevel);
     w->level = newLevel;
+    w->effLevel = newLevel;
     w->levelExplicit = true;
 }
 
@@ -1114,7 +1126,10 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
     // different fractions give the size as well as the position, and that is how
     // a frame pinned at two opposing corners gets sized without anyone calling
     // SetSize.
-    struct Constraint { float f; float target; };
+    // rank orders anchors that name the same edge: the 3.3.5a client looks for
+    // a left or right edge from the top down, and a top or bottom one from the
+    // left, whatever order they were set in.
+    struct Constraint { float f; float target; float rank; };
     std::vector<Constraint> cx, cy;
     cx.reserve(w->anchors.size());
     cy.reserve(w->anchors.size());
@@ -1131,8 +1146,8 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
         const AnchorPoint mp = resolveAnchorPoint(a.point);
         // The offset is in this frame's units; the anchor it hangs from is
         // already resolved, so only the offset is scaled.
-        cx.push_back({.f = mp.fx, .target = relLeft   + rp.fx * relW + a.x * es});
-        cy.push_back({.f = mp.fy, .target = relBottom + rp.fy * relH + a.y * es});
+        cx.push_back({.f = mp.fx, .target = relLeft   + rp.fx * relW + a.x * es, .rank = mp.fy});
+        cy.push_back({.f = mp.fy, .target = relBottom + rp.fy * relH + a.y * es, .rank = 1.0f - mp.fx});
     }
 
     auto solveAxis = [](const std::vector<Constraint>& cs, float explicitSize,
@@ -1164,8 +1179,8 @@ void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
         // enormous yellow bars.
         size_t lo = 0, hi = 0;
         for (size_t i = 1; i < cs.size(); ++i) {
-            if (cs[i].f < cs[lo].f) lo = i;
-            if (cs[i].f > cs[hi].f) hi = i;
+            if (cs[i].f < cs[lo].f || (cs[i].f == cs[lo].f && cs[i].rank > cs[lo].rank)) lo = i;
+            if (cs[i].f > cs[hi].f || (cs[i].f == cs[hi].f && cs[i].rank > cs[hi].rank)) hi = i;
         }
         if (cs[lo].f < 0.01f && cs[hi].f > 0.99f) {
             outSize = cs[hi].target - cs[lo].target;
@@ -1454,7 +1469,7 @@ void WidgetTree::collectDrawOrder() {
         // A cooldown paints its sweep while it has a duration set; drawCooldown
         // draws nothing once that time has passed.
         if (w.kind == WidgetKind::Frame && !w.hasBackdrop && !w.isStatusBar &&
-            !w.isEditBox && w.externalTexture == 0 &&
+            !w.isEditBox && w.externalTexture == 0 && w.mapPicture == 0 &&
             !(w.isCooldown && w.cooldownDuration > 0.0) &&
             !(w.isSimpleHtml && !w.text.empty()) &&
             !(w.isMessageFrame && !w.messages.empty()) &&

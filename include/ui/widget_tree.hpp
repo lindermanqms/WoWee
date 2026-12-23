@@ -597,6 +597,14 @@ struct Widget {
     /// means the path above is used instead.
     uint64_t externalTexture = 0;
 
+    /// The Minimap frame's own picture, and where its corners fall in it,
+    /// clockwise from the top left. Only for a square one; see
+    /// Minimap::widgetPicture.
+    uint64_t mapPicture = 0;
+    float mapCorners[4][2] = {};
+    /// SetMaskTexture was given something other than the round default.
+    bool squareMask = false;
+
     /// The typeface a font object named, as it wrote it. Empty means
     /// whatever the renderer is already using.
     std::string fontFace;
@@ -773,6 +781,7 @@ public:
     /// Strata come first in the draw order, so this only moves the frame within
     /// its own - a DIALOG frame raised above its peers still sits under a
     /// TOOLTIP one, which is what the strata are for.
+    [[nodiscard]] bool isInside(const Widget& w, uint32_t ancestor) const;
     void raise(uint32_t id);
     /// The reverse, for Lower().
     void lower(uint32_t id);
