@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace wowee {
 namespace rendering {
@@ -237,8 +238,55 @@ void M2Renderer::refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float s
         shadowNearMatrix_ = lightSpaceMatrix;
         shadowNearGeneration_ = nearSetGeneration_;
         shadowNearCount_ = 0;
+
+        if (shadowRadius > 0.0f && nearSetGrid_.size() == instances.size()) {
+            const glm::mat4 invLight = glm::inverse(shadowNearMatrix_);
+            float minX = std::numeric_limits<float>::max();
+            float minY = std::numeric_limits<float>::max();
+            float maxX = std::numeric_limits<float>::lowest();
+            float maxY = std::numeric_limits<float>::lowest();
+            bool boundsOk = true;
+            constexpr float kXY = 1.0f + kShadowSlack;
+            for (int c = 0; c < 8; ++c) {
+                const glm::vec4 corner((c & 1) ? kXY : -kXY,
+                                       (c & 2) ? kXY : -kXY,
+                                       (c & 4) ? (1.0f + kShadowSlack) : -kShadowSlack,
+                                       1.0f);
+                const glm::vec4 world = invLight * corner;
+                if (std::abs(world.w) <= 1e-6f || !std::isfinite(world.x) ||
+                    !std::isfinite(world.y) || !std::isfinite(world.w)) {
+                    boundsOk = false;
+                    break;
+                }
+                const float wx = world.x / world.w;
+                const float wy = world.y / world.w;
+                minX = std::min(minX, wx);
+                maxX = std::max(maxX, wx);
+                minY = std::min(minY, wy);
+                maxY = std::max(maxY, wy);
+            }
+            if (boundsOk && minX <= maxX && minY <= maxY) {
+                const float pad = M2NearSetGrid::kRadiusSlack * 1.5f;
+                nearSetGrid_.forEachInBox(
+                    minX - pad, minY - pad, maxX + pad, maxY + pad,
+                    [&](uint32_t idx) {
+                        if (idx >= instances.size()) return;
+                        const auto& inst = instances[idx];
+                        if (!inst.moved) {
+                            const glm::vec4 clip = shadowNearMatrix_ * glm::vec4(inst.position, 1.0f);
+                            const float reach =
+                                (inst.cachedBoundRadius * inst.scale) / shadowRadius * 1.5f + kShadowSlack;
+                            if (std::abs(clip.x) > 1.0f + reach || std::abs(clip.y) > 1.0f + reach) return;
+                            if (clip.z < -reach || clip.z > 1.0f + reach) return;
+                        }
+                        shadowNearIndices_.push_back(idx);
+                    });
+                shadowNearCount_ = instances.size();
+                return;
+            }
+        }
     }
-    // Everything on a rebuild, and otherwise only what has been added since.
+    // Everything on a fallback rebuild, and otherwise only what has been added since.
     for (; shadowNearCount_ < instances.size(); ++shadowNearCount_) {
         const auto& inst = instances[shadowNearCount_];
         if (!inst.moved) {

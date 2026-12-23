@@ -1208,7 +1208,9 @@ private:
     /// Note that an instance was moved by its owner, which keeps it in the set.
     void noteInstanceMoved(M2Instance& inst);
     static bool isNearSetExtra(const M2Instance& inst) {
-        return inst.moved || inst.cachedPaddedRadius > M2NearSetGrid::kRadiusSlack;
+        return inst.moved ||
+               inst.cachedPaddedRadius > M2NearSetGrid::kRadiusSlack ||
+               inst.cachedBoundRadius * inst.scale > M2NearSetGrid::kRadiusSlack;
     }
     /// Ask memory for an instance the loop will reach shortly. The near ones
     /// are scattered among a city's 170,000, so every step was a cache miss.
