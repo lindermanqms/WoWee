@@ -101,8 +101,7 @@ inline std::vector<std::string> buildCombatLogEvent(const CombatLogEventInput& i
     // Prefix: a spell's id, name and school. A swing has none.
     auto spellPrefix = [&] {
         return std::vector<std::string>{std::to_string(in.spellId),
-                                        in.spellName.empty() ? "Spell " + std::to_string(in.spellId)
-                                                             : in.spellName,
+                                        textOrNil(in.spellName),
                                         physical};
     };
     const bool wotlk = in.layout == CombatLogLayout::Wotlk;

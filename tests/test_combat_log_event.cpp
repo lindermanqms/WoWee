@@ -52,6 +52,15 @@ TEST_CASE("a spell hit puts its prefix before the damage", "[combatlog]") {
     CHECK(a[11] == "42");
 }
 
+TEST_CASE("a spell hit with no DBC name emits nil instead of a placeholder", "[combatlog]") {
+    auto in = hit(T::SPELL_DAMAGE, 133);
+    in.spellName.clear();
+    const auto a = buildCombatLogEvent(in);
+    REQUIRE(a.size() == 20);
+    CHECK(a[8] == "133");
+    CHECK(a[9] == kEventNil);
+}
+
 TEST_CASE("a crit is flagged and an ordinary hit is not", "[combatlog]") {
     CHECK(buildCombatLogEvent(hit(T::CRIT_DAMAGE, 133))[17] == "1");
     CHECK(buildCombatLogEvent(hit(T::SPELL_DAMAGE, 133))[17] == kEventNil);
