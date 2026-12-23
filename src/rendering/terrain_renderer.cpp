@@ -403,7 +403,6 @@ bool TerrainRenderer::loadTerrain(const pipeline::TerrainMesh& mesh,
             }
 
             registerRtChunk(gpuChunk, chunk);
-            chunkSpheres_.clear();
             chunks.push_back(gpuChunk);
         }
     }
@@ -477,7 +476,6 @@ bool TerrainRenderer::loadTerrainIncremental(const pipeline::TerrainMesh& mesh,
         }
 
         registerRtChunk(gpuChunk, chunk);
-        chunkSpheres_.clear();
         chunks.push_back(gpuChunk);
         uploaded++;
     }
@@ -1074,10 +1072,9 @@ bool TerrainRenderer::initializeShadow(VkRenderPass shadowRenderPass) {
 }
 
 const std::vector<glm::vec4>& TerrainRenderer::chunkSpheres() {
-    if (chunkSpheres_.size() != chunks.size()) {
-        chunkSpheres_.clear();
-        chunkSpheres_.reserve(chunks.size());
-        for (const auto& c : chunks) chunkSpheres_.emplace_back(c.boundingSphereCenter, c.boundingSphereRadius);
+    // Chunks are only ever added at the end, so only the new ones are missing.
+    for (size_t i = chunkSpheres_.size(); i < chunks.size(); ++i) {
+        chunkSpheres_.emplace_back(chunks[i].boundingSphereCenter, chunks[i].boundingSphereRadius);
     }
     return chunkSpheres_;
 }
@@ -1174,17 +1171,22 @@ void TerrainRenderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSp
 }
 
 void TerrainRenderer::removeTile(int tileX, int tileY) {
-    int removed = 0;
-    auto it = chunks.begin();
-    while (it != chunks.end()) {
-        if (it->tileX == tileX && it->tileY == tileY) {
-            destroyChunkGPU(*it);
-            chunkSpheres_.clear();
-            it = chunks.erase(it);
-            removed++;
-        } else {
-            ++it;
-        }
+    // A tile's chunks lie side by side, so they go as one run. Taken one at a
+    // time each of the 256 moved the forty thousand behind it, which was most
+    // of a 60 ms frame for every tile left behind.
+    const auto ofTile = [tileX, tileY](const TerrainChunkGPU& c) {
+        return c.tileX == tileX && c.tileY == tileY;
+    };
+    chunkSpheres();  // one per chunk, so the same run comes out of both
+    std::ptrdiff_t removed = 0;
+    auto first = std::find_if(chunks.begin(), chunks.end(), ofTile);
+    while (first != chunks.end()) {
+        const auto last = std::find_if_not(first, chunks.end(), ofTile);
+        for (auto it = first; it != last; ++it) destroyChunkGPU(*it);
+        const auto at = chunkSpheres_.begin() + (first - chunks.begin());
+        chunkSpheres_.erase(at, at + (last - first));
+        removed += last - first;
+        first = std::find_if(chunks.erase(first, last), chunks.end(), ofTile);
     }
     if (removed > 0) {
         LOG_DEBUG("Removed ", removed, " terrain chunks for tile [", tileX, ",", tileY, "]");
