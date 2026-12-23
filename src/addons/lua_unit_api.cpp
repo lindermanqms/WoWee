@@ -188,7 +188,9 @@ static int lua_UnitExists(lua_State* L) {
     // all; the selection stays for the interaction path, and the interface is
     // told what it asked, which is that there is no unit here.
     if (unit) {
-        lua_pushboolean(L, 1);
+        // 1/nil rather than true/false: WoW 3.3.5a unit predicates return 1 or
+        // nil, and addons test `UnitExists("target") == 1` (e.g. ElvUI).
+        lua_pushnumber(L, 1);
     } else {
         // Party members in other zones don't have entities but still "exist"
         auto* gh = getGameHandler(L);
@@ -202,7 +204,8 @@ static int lua_UnitExists(lua_State* L) {
         bool exists = false;
         if (guid != 0)
             for (const auto& m : gh->getPartyData().members) exists = exists || m.guid == guid;
-        lua_pushboolean(L, exists);
+        if (exists) lua_pushnumber(L, 1);
+        else lua_pushnil(L);
     }
     return 1;
 }
@@ -2227,7 +2230,9 @@ static game::Unit* unitAskedAbout(lua_State* L) {
 static int lua_UnitIsFriend(lua_State* L) {
     auto* gh = getGameHandler(L);
     auto* unit = unitAskedAbout(L);
-    lua_pushboolean(L, gh && unit && isFriendlyUnit(gh, *unit));
+    // 1/nil rather than true/false: ElvUI's oUF_AuraBars compares `== 1`.
+    if (gh && unit && isFriendlyUnit(gh, *unit)) lua_pushnumber(L, 1);
+    else lua_pushnil(L);
     return 1;
 }
 
