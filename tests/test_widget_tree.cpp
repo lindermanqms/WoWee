@@ -1633,6 +1633,35 @@ TEST_CASE("a reparented frame inherits the new parent's visibility",
     CHECK(tree.get(child)->visible);
 }
 
+TEST_CASE("a point set against the parent stays on that parent", "[widget_tree]") {
+    // An interface puts a border round an icon, hung from the icon, then moves
+    // the icon into the border. The icon has to stay where its button is.
+    WidgetTree tree;
+    const uint32_t button = tree.create(WidgetKind::Frame, tree.root(), "Button");
+    tree.setWidth(button, 40.0f);
+    tree.setHeight(button, 40.0f);
+    Anchor ba; ba.point = "BOTTOMLEFT"; ba.relativePoint = "BOTTOMLEFT"; ba.x = 100.0f;
+    tree.addPoint(button, ba);
+
+    const uint32_t icon = tree.create(WidgetKind::Texture, button, "Icon");
+    tree.setWidth(icon, 38.0f);
+    tree.setHeight(icon, 38.0f);
+    Anchor ia; ia.point = "BOTTOMLEFT"; ia.relativePoint = "BOTTOMLEFT"; ia.x = 1.0f;
+    tree.addPoint(icon, ia);
+
+    const uint32_t border = tree.create(WidgetKind::Frame, button, "Border");
+    tree.setWidth(border, 40.0f);
+    tree.setHeight(border, 40.0f);
+    Anchor ra; ra.point = "BOTTOMLEFT"; ra.relativePoint = "BOTTOMLEFT";
+    ra.relativeTo = icon; ra.x = -1.0f;
+    tree.addPoint(border, ra);
+
+    tree.setParent(icon, border);
+    tree.layout(kScreenW, kScreenH);
+    CHECK(tree.get(icon)->left == 101.0f);
+    CHECK(tree.get(border)->left == 100.0f);
+}
+
 TEST_CASE("a frame cannot be put inside itself", "[widget_tree]") {
     // Layout walks children, so a cycle never returns. Refused rather than
     // clamped: there is no sensible parent to fall back to.
@@ -1910,7 +1939,13 @@ TEST_CASE("A rect that is not a number is never hit", "[widget][hittest]") {
     const uint32_t good = tree.create(WidgetKind::Frame, tree.uiParentId(), "Good");
     Widget* g = tree.get(good);
     g->mouseEnabled = true;
-    g->visible = true;
+    Anchor corner; corner.point = "BOTTOMLEFT"; corner.relativePoint = "BOTTOMLEFT";
+    tree.addPoint(good, corner);
+    tree.setWidth(good, 20.0f);
+    tree.setHeight(good, 20.0f);
+    // Laid out first, since that is what lists a frame among the visible.
+    tree.layout(kScreenW, kScreenH);
+    g = tree.get(good);
     g->left = 10.0f; g->bottom = 10.0f; g->rectW = 20.0f; g->rectH = 20.0f;
     REQUIRE(tree.hitTest(15.0f, 15.0f) == good);
     REQUIRE(tree.hitTest(500.0f, 500.0f) == 0);
@@ -1918,7 +1953,13 @@ TEST_CASE("A rect that is not a number is never hit", "[widget][hittest]") {
     const uint32_t bad = tree.create(WidgetKind::Frame, tree.uiParentId(), "Bad");
     Widget* b = tree.get(bad);
     b->mouseEnabled = true;
-    b->visible = true;
+    tree.addPoint(bad, corner);
+    tree.setWidth(bad, 100.0f);
+    tree.setHeight(bad, 100.0f);
+    tree.layout(kScreenW, kScreenH);
+    g = tree.get(good);
+    g->left = 10.0f; g->bottom = 10.0f; g->rectW = 20.0f; g->rectH = 20.0f;
+    b = tree.get(bad);
     b->left = std::numeric_limits<float>::quiet_NaN();
     b->bottom = 0.0f; b->rectW = 100.0f; b->rectH = 100.0f;
 

@@ -190,6 +190,13 @@ void WidgetTree::setParent(uint32_t id, uint32_t newParent) {
         up = p->parent;
     }
 
+    // A point set without naming a frame was set against the parent of that
+    // moment, and stays on it. Following the new one hung an icon from a
+    // border that was itself hung from the icon.
+    for (Anchor& a : w->anchors) {
+        if (a.relativeTo == 0) a.relativeTo = w->parent;
+    }
+
     if (Widget* old = get(w->parent)) {
         auto& kids = old->children;
         kids.erase(std::remove(kids.begin(), kids.end(), id), kids.end());
