@@ -1081,6 +1081,10 @@ EntityController::UnitFieldUpdateResult EntityController::applyUnitFieldsOnUpdat
         } else if (key == ufi.flags) {
             uint32_t oldFlags = unit->getUnitFlags();
             unit->setUnitFlags(val);
+            if (val != oldFlags && owner_.addonEventCallbackRef()) {
+                for (const auto& uid : owner_.unitIdsForGuid(block.guid))
+                    pendingEvents_.emit("UNIT_FLAGS", {uid});
+            }
             // UNIT_FIELD_FLAGS is the server's authoritative combat state. Spell-only
             // attackers do not necessarily produce SMSG_ATTACKSTOP, so retaining them
             // after this bit clears leaves the client permanently "in combat".
@@ -1307,10 +1311,11 @@ EntityController::UnitFieldUpdateResult EntityController::applyUnitFieldsOnUpdat
         }
     }
 
-    // Fire UNIT_HEALTH / UNIT_POWER events for Lua addons
-    if ((result.healthChanged || result.powerChanged)) {
-        auto unitId = owner_.guidToUnitId(block.guid);
-        if (!unitId.empty()) {
+    // Fire UNIT_HEALTH / UNIT_POWER events for Lua addons on every token that
+    // names this unit (e.g. both "target" and "party1" when a teammate is
+    // targeted, so group frames never go stale).
+    if (result.healthChanged || result.powerChanged) {
+        for (const auto& unitId : owner_.unitIdsForGuid(block.guid)) {
             if (result.healthChanged) pendingEvents_.emit("UNIT_HEALTH", {unitId});
             if (result.maxHealthChanged) pendingEvents_.emit("UNIT_MAXHEALTH", {unitId});
             if (result.powerChanged) {
@@ -1336,12 +1341,12 @@ EntityController::UnitFieldUpdateResult EntityController::applyUnitFieldsOnUpdat
                 if (result.maxPowerTypeChanged >= 0 && result.maxPowerTypeChanged < 7)
                     pendingEvents_.emit(kMaxPowerEvents[result.maxPowerTypeChanged], {unitId});
                 pendingEvents_.emit("UNIT_POWER", {unitId});
-                // When player power changes, action bar usability may change
-                if (block.guid == owner_.getPlayerGuid()) {
-                    pendingEvents_.emit("ACTIONBAR_UPDATE_USABLE", {});
-                    pendingEvents_.emit("SPELL_UPDATE_USABLE", {});
-                }
             }
+        }
+        // When player power changes, action bar usability may change
+        if (result.powerChanged && block.guid == owner_.getPlayerGuid()) {
+            pendingEvents_.emit("ACTIONBAR_UPDATE_USABLE", {});
+            pendingEvents_.emit("SPELL_UPDATE_USABLE", {});
         }
     }
 
@@ -2339,9 +2344,23 @@ void EntityController::onValuesUpdateUnit(const UpdateBlock& block, std::shared_
 }
 
 void EntityController::onValuesUpdatePlayer(const UpdateBlock& block, std::shared_ptr<Entity>& entity) {
-    // Other player visible items
+    // Other player visible items and flag updates (ghost/AFK/DND).
+    // applyPlayerFieldsOnUpdate only runs for the local player, so without this
+    // group frames (ElvUI/oUF) never hear PLAYER_FLAGS_CHANGED when a teammate
+    // releases spirit or resurrects.
     if (block.guid != owner_.getPlayerGuid()) {
         owner_.updateOtherPlayerVisibleItems(block.guid, entity->getFields());
+        const uint16_t pfIdx = fieldIndex(UF::PLAYER_FLAGS);
+        if (pfIdx != 0xFFFF && owner_.addonEventCallbackRef()) {
+            for (const auto& [key, val] : block.fields) {
+                (void)val;
+                if (key == pfIdx) {
+                    for (const auto& uid : owner_.unitIdsForGuid(block.guid))
+                        pendingEvents_.emit("PLAYER_FLAGS_CHANGED", {uid});
+                    break;
+                }
+            }
+        }
     }
 
     // Unit field update (player IS a unit)

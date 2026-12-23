@@ -2380,14 +2380,21 @@ void SocialHandler::handlePartyMemberStats(network::Packet& packet, bool isFull)
     // this client's own panels read. Both describe the same fact, so keep them
     // in step here - otherwise UnitIsConnected answers with the stale roster
     // snapshot for as long as the group lasts.
-    const bool wasOnline = (member->onlineStatus & 0x0001) != 0;
+    const uint16_t prevStatus = member->onlineStatus;
+    const bool wasOnline = (prevStatus & kMemberStatusOnline) != 0;
     bool onlineChanged = false;
+    bool flagStatusChanged = false;
+    bool lifeStatusChanged = false;
     if (updateFlags & 0x0001) {
         if (remaining() >= 2) {
             member->onlineStatus = packet.readUInt16();
-            const bool nowOnline = (member->onlineStatus & 0x0001) != 0;
+            const bool nowOnline = (member->onlineStatus & kMemberStatusOnline) != 0;
             member->isOnline = nowOnline ? 1 : 0;
             onlineChanged = (nowOnline != wasOnline);
+            const uint16_t changed = static_cast<uint16_t>(member->onlineStatus ^ prevStatus);
+            lifeStatusChanged = (changed & (kMemberStatusDead | kMemberStatusGhost)) != 0;
+            flagStatusChanged = (changed & (kMemberStatusDead | kMemberStatusGhost |
+                                            kMemberStatusAfk | kMemberStatusDnd)) != 0;
         }
     }
     if (updateFlags & 0x0002) {
@@ -2460,23 +2467,15 @@ void SocialHandler::handlePartyMemberStats(network::Packet& packet, bool isFull)
     member->hasPartyStats = true;
 
     if (owner_.addonEventCallbackRef()) {
-        std::string unitId;
-        if (groupIsRaid(partyData.groupType)) {
-            for (size_t i = 0; i < partyData.members.size(); ++i) {
-                if (partyData.members[i].guid == memberGuid) { unitId = "raid" + std::to_string(i + 1); break; }
-            }
-        } else {
-            int found = 0;
-            for (const auto& m : partyData.members) {
-                if (m.guid == owner_.getPlayerGuid()) continue;
-                ++found;
-                if (m.guid == memberGuid) { unitId = "party" + std::to_string(found); break; }
-            }
-        }
-        if (!unitId.empty()) {
-            if (updateFlags & (0x0002 | 0x0004)) owner_.addonEventCallbackRef()("UNIT_HEALTH", {unitId});
-            if (updateFlags & 0x0040) owner_.addonEventCallbackRef()("UNIT_LEVEL", {unitId});
-            if (updateFlags & (0x0010 | 0x0020)) owner_.addonEventCallbackRef()(GameHandler::powerEventName(member->powerType), {unitId});
+        for (const auto& unitId : owner_.unitIdsForGuid(memberGuid)) {
+            if ((updateFlags & (0x0002 | 0x0004)) || lifeStatusChanged)
+                owner_.addonEventCallbackRef()("UNIT_HEALTH", {unitId});
+            if (flagStatusChanged)
+                owner_.addonEventCallbackRef()("PLAYER_FLAGS_CHANGED", {unitId});
+            if (updateFlags & 0x0040)
+                owner_.addonEventCallbackRef()("UNIT_LEVEL", {unitId});
+            if (updateFlags & (0x0010 | 0x0020))
+                owner_.addonEventCallbackRef()(GameHandler::powerEventName(member->powerType), {unitId});
             if (updateFlags & 0x0200) {
                 owner_.addonEventCallbackRef()("UNIT_AURA", {unitId});
                 // The 1.12 name, which carries no unit.

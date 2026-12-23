@@ -210,11 +210,19 @@ static int lua_UnitExists(lua_State* L) {
     return 1;
 }
 
+static bool entityHasGhostFlag(const game::Entity& entity) {
+    if (entity.getType() != game::ObjectType::PLAYER) return false;
+    const uint16_t pfIdx = game::fieldIndex(game::UF::PLAYER_FLAGS);
+    return pfIdx != 0xFFFF && (entity.getField(pfIdx) & 0x00000010) != 0;
+}
+
 static int lua_UnitIsDead(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "player");
     auto* unit = resolveUnit(L, uid);
     if (unit) {
-        lua_pushboolean(L, unit->getHealth() == 0);
+        // In 3.3.5a a ghost is not dead; UnitIsGhost reports that half.
+        const bool isGhost = entityHasGhostFlag(*unit);
+        lua_pushboolean(L, !isGhost && unit->getHealth() == 0);
     } else {
         // Fallback: party member stats for out-of-range members
         auto* gh = getGameHandler(L);
@@ -222,7 +230,11 @@ static int lua_UnitIsDead(lua_State* L) {
         toLowerInPlace(uidStr);
         uint64_t guid = gh ? resolveUnitGuid(gh, uidStr) : 0;
         const auto* pm = findPartyMember(gh, guid);
-        lua_pushboolean(L, pm ? (pm->curHealth == 0 && pm->maxHealth > 0) : 0);
+        const bool isGhost = pm && (pm->onlineStatus & game::kMemberStatusGhost) != 0;
+        const bool isDead = pm && !isGhost &&
+            (((pm->onlineStatus & game::kMemberStatusDead) != 0) ||
+             (pm->curHealth == 0 && pm->maxHealth > 0));
+        lua_pushboolean(L, isDead);
     }
     return 1;
 }
@@ -307,7 +319,6 @@ static int lua_UnitIsGhost(lua_State* L) {
     if (uidStr == "player") {
         lua_pushboolean(L, gh->isPlayerGhost());
     } else {
-        // Check UNIT_FIELD_FLAGS for UNIT_FLAG_GHOST (0x00000100) - best approximation
         uint64_t guid = resolveUnitGuid(gh, uidStr);
         bool ghost = false;
         if (guid != 0) {
@@ -315,8 +326,9 @@ static int lua_UnitIsGhost(lua_State* L) {
             if (entity) {
                 // Ghost is PLAYER_FLAGS bit 0x10, NOT UNIT_FIELD_FLAGS bit 0x100
                 // (which is UNIT_FLAG_IMMUNE_TO_PC - would flag immune NPCs as ghosts).
-                uint32_t pf = entity->getField(game::fieldIndex(game::UF::PLAYER_FLAGS));
-                ghost = (pf & 0x00000010) != 0;
+                ghost = entityHasGhostFlag(*entity);
+            } else if (const auto* pm = findPartyMember(gh, guid)) {
+                ghost = (pm->onlineStatus & game::kMemberStatusGhost) != 0;
             }
         }
         lua_pushboolean(L, ghost);
@@ -329,11 +341,22 @@ static int lua_UnitIsDeadOrGhost(lua_State* L) {
     const char* uid = luaL_optstring(L, 1, "player");
     auto* unit = resolveUnit(L, uid);
     auto* gh = getGameHandler(L);
-    bool dead = (unit && unit->getHealth() == 0);
+    bool dead = false;
+    if (unit) {
+        dead = (unit->getHealth() == 0) || entityHasGhostFlag(*unit);
+    }
     if (!dead && gh) {
         std::string uidStr(uid);
         toLowerInPlace(uidStr);
-        if (uidStr == "player") dead = gh->isPlayerGhost() || gh->isPlayerDead();
+        if (uidStr == "player") {
+            dead = gh->isPlayerGhost() || gh->isPlayerDead();
+        } else if (!unit) {
+            uint64_t guid = resolveUnitGuid(gh, uidStr);
+            if (const auto* pm = findPartyMember(gh, guid)) {
+                dead = ((pm->onlineStatus & (game::kMemberStatusDead | game::kMemberStatusGhost)) != 0) ||
+                       (pm->curHealth == 0 && pm->maxHealth > 0);
+            }
+        }
     }
     lua_pushboolean(L, dead);
     return 1;
