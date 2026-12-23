@@ -2945,10 +2945,16 @@ void registerUnitLuaAPI(lua_State* L) {
             const int statIndex   = static_cast<int>(luaL_checknumber(L, 2));
             const auto* sb = gh ? gh->getBgScoreboard() : nullptr;
             double value = 0.0;
-            if (sb && playerIndex >= 1 && playerIndex <= static_cast<int>(sb->players.size())) {
-                const auto& stats = sb->players[static_cast<size_t>(playerIndex - 1)].bgStats;
-                if (statIndex >= 1 && statIndex <= static_cast<int>(stats.size()))
-                    value = static_cast<double>(stats[static_cast<size_t>(statIndex - 1)].second);
+            if (sb && playerIndex >= 1) {
+                // Use the same filtered/sorted row order as GetNumBattlefieldScores
+                // and GetBattlefieldScore so objective columns stay aligned with
+                // each player after sorting or picking a faction tab.
+                const auto rows = filteredBgScores(*sb);
+                if (playerIndex <= static_cast<int>(rows.size())) {
+                    const auto& stats = rows[static_cast<size_t>(playerIndex - 1)]->bgStats;
+                    if (statIndex >= 1 && statIndex <= static_cast<int>(stats.size()))
+                        value = static_cast<double>(stats[static_cast<size_t>(statIndex - 1)].second);
+                }
             }
             lua_pushnumber(L, value);
             return 1;
