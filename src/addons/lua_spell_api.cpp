@@ -130,11 +130,9 @@ static int lua_GetMacroSpell(lua_State* L) {
 
 static int lua_GetMultiCastTotemSpells(lua_State* L) {
     auto* gh = getGameHandler(L);
-    const auto actionId = luaL_optinteger(L, 1, 0);
-    constexpr int kSlotsPerPage = 4;
-    constexpr int kPages = 3;
-    if (!gh || actionId < 1 || actionId > kSlotsPerPage * kPages) return 0;
-    const auto slot = (actionId - 1) % kSlotsPerPage + 1;
+    const auto actionId = static_cast<int>(luaL_optinteger(L, 1, 0));
+    const int slot = game::spellclass::multiCastTotemSlot(actionId);
+    if (!gh || slot == 0) return 0;
     gh->loadSpellNameCache();
     const auto& spells = gh->spellNameCacheRef();
     std::set<std::string> names;
@@ -169,9 +167,44 @@ static int lua_SpellTargetItem(lua_State* L) { lua_pushboolean(L, 0); return 1; 
 // carries no item here, so there is nothing to drop.
 static int lua_DropItemOnUnit(lua_State* L) { lua_pushboolean(L, 0); return 1; }
 
-// The totem bar's per-slot spell choice, which needs the multi-cast action bar
-// this client does not model.
-static int lua_SetMultiCastSpell(lua_State* L) { (void)L; return 0; }
+// SetMultiCastSpell(actionId, spellId) - assign or clear a shaman totem bar
+// slot (133..144). MultiCast slots live in the normal 144-slot action bar and
+// persist to the server via CMSG_SET_ACTION_BUTTON.
+static int lua_SetMultiCastSpell(lua_State* L) {
+    auto* gh = getGameHandler(L);
+    if (!gh) return 0;
+    const int actionId = static_cast<int>(luaL_optinteger(L, 1, 0));
+    if (!game::spellclass::isMultiCastAction(actionId)) return 0;
+
+    uint32_t spellId = 0;
+    if (lua_isnumber(L, 2)) {
+        const auto raw = lua_tointeger(L, 2);
+        if (raw > 0) spellId = static_cast<uint32_t>(raw);
+    } else if (lua_isstring(L, 2)) {
+        const char* name = lua_tostring(L, 2);
+        if (name && *name) spellId = highestKnownRankByName(gh, name);
+    }
+
+    const int barIndex = actionId - 1;
+    const auto& existing = gh->getActionBar()[barIndex];
+    if (spellId == 0) {
+        if (existing.isEmpty()) return 0;
+        gh->setActionBarSlot(barIndex, game::ActionBarSlot::EMPTY, 0);
+    } else {
+        const int totemSlot = game::spellclass::multiCastTotemSlot(actionId);
+        gh->loadSpellNameCache();
+        const auto& spells = gh->spellNameCacheRef();
+        const auto it = spells.find(spellId);
+        if (gh->getKnownSpells().count(spellId) == 0 ||
+            it == spells.end() || it->second.totemSlot != totemSlot) {
+            return 0;
+        }
+        if (existing.type == game::ActionBarSlot::SPELL && existing.id == spellId) return 0;
+        gh->setActionBarSlot(barIndex, game::ActionBarSlot::SPELL, spellId);
+    }
+    gh->fireAddonEvent("UPDATE_MULTI_CAST_ACTIONBAR", {});
+    return 0;
+}
 
 
 // --- Totems ---

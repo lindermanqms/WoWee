@@ -5463,7 +5463,8 @@ void registerSystemLuaAPI(lua_State* L) {
             lua_pushboolean(L, gh && !gh->getEarnedAchievements().empty() ? 1 : 0);
             return 1;
         }},
-                {"TurnInGuildCharter",       lua_ReturnNothing},
+                // TurnInGuildCharter lives in lua_social_api.cpp beside
+                // TurnInArenaPetition so both share turnInPetition().
                 // Nothing is being driven, so aiming it does nothing
                 // and there is nothing to climb out of.
                 {"VehicleAimUpStart",        lua_ReturnNothing},
@@ -5509,7 +5510,13 @@ void registerSystemLuaAPI(lua_State* L) {
             lua_pushnumber(L, (gh ? gh->getInstanceDifficulty() : 0u) + 1u);
             return 1;
         }},
-                {"GetChatTypeIndex",         lua_ReturnOne},
+                // Unique 1-based index per ChatTypeInfo name; ElvUI maps
+                // chatTypeIndexToName[GetChatTypeIndex(chatType)] = chatType.
+                {"GetChatTypeIndex", [](lua_State* L) -> int {
+            lua_pushnumber(L, static_cast<double>(
+                game::chatTypeIndexFromName(luaL_optstring(L, 1, ""))));
+            return 1;
+        }},
                 {"GetDefaultLanguage",       lua_GetDefaultLanguage},
                 {"GetWeaponEnchantInfo",     lua_GetWeaponEnchantInfo},
                 // The PvP reclaim timer, which this client already tracks.
@@ -6017,7 +6024,12 @@ void registerSystemLuaAPI(lua_State* L) {
             if (faction.empty()) lua_pushnil(L); else lua_pushstring(L, faction.c_str());
             return 3;
         }},
-                {"GetMouseButtonClicked",    lua_ReturnNil},
+                {"GetMouseButtonClicked", [](lua_State* L) -> int {
+            const std::string& btn = currentClickButton();
+            if (btn.empty()) { lua_pushnil(L); return 1; }
+            lua_pushstring(L, btn.c_str());
+            return 1;
+        }},
                 {"GetChatWindowSavedPosition",   lua_GetChatWindowSavedPosition},
                 {"GetChatWindowSavedDimensions", lua_GetChatWindowSavedDimensions},
                 {"SetChatWindowSavedPosition",   lua_SetChatWindowSavedPosition},
@@ -6110,7 +6122,19 @@ void registerSystemLuaAPI(lua_State* L) {
             lua_pushboolean(L, stackable);
             return 1;
         }},
-                {"IsFlyableArea",            lua_ReturnFalse},
+                {"IsFlyableArea", [](lua_State* L) -> int {
+            auto* gh = getGameHandler(L);
+            auto* svc = getLuaServices(L);
+            if (!gh || (svc && svc->isPlayerIndoors && svc->isPlayerIndoors())) {
+                lua_pushboolean(L, 0);
+                return 1;
+            }
+            uint32_t zoneId = 0;
+            if (svc && svc->getLiveZoneId) zoneId = svc->getLiveZoneId();
+            if (zoneId == 0) zoneId = gh->getWorldStateZoneId();
+            lua_pushboolean(L, gh->isAreaFlyable(zoneId) ? 1 : 0);
+            return 1;
+        }},
                 // The renderer knows whether the camera is inside a WMO, and
                 // the macro conditionals [indoors] / [outdoors] have read it
                 // all along. These two answered a flat false and a flat true.
@@ -6124,8 +6148,8 @@ void registerSystemLuaAPI(lua_State* L) {
             lua_pushboolean(L, !(svc && svc->isPlayerIndoors && svc->isPlayerIndoors()));
             return 1;
         }},
-                {"IsHarmfulItem",            lua_ReturnFalse},
-                {"IsHelpfulItem",            lua_ReturnFalse},
+                // IsHarmfulItem / IsHelpfulItem live in lua_inventory_api.cpp
+                // beside IsUsableItem / IsItemInRange so they share itemIdFromArg.
                 // Shown only while there is something to possess *and* a way
                 // out of it. The bar's second button is the escape - see
                 // GetPossessInfo below - so offering the bar without being
@@ -6257,7 +6281,19 @@ void registerSystemLuaAPI(lua_State* L) {
             if (auto* gh = getGameHandler(L)) gh->convertToRaid();
             return 0;
         }},
-                {"FillLocalizedClassList",   lua_ReturnNothing},
+                // FillLocalizedClassList(tbl, isFemale) - fills tbl[TOKEN] = Name
+                // for constants.lua's LOCALIZED_CLASS_NAMES_MALE / _FEMALE.
+                {"FillLocalizedClassList", [](lua_State* L) -> int {
+            if (!lua_istable(L, 1)) return 0;
+            constexpr size_t kCount = sizeof(kLuaClassTokens) / sizeof(kLuaClassTokens[0]);
+            for (size_t i = 1; i < kCount; ++i) {
+                if (kLuaClassTokens[i][0] == '\0' || kLuaClasses[i][0] == '\0') continue;
+                lua_pushstring(L, kLuaClasses[i]);
+                lua_setfield(L, 1, kLuaClassTokens[i]);
+            }
+            lua_pushvalue(L, 1);
+            return 1;
+        }},
                 // Sends the request rather than doing nothing. The reply is
                 // parsed, fires GUILD_EVENT_LOG_UPDATE and friendsframe
                 // listens for it, so answering nothing here was the one link
@@ -6463,10 +6499,14 @@ void registerSystemLuaAPI(lua_State* L) {
                 // Time left on a loot roll that is not running, which
                 // GroupLootFrame compares against a bar range at once.
                 {"GetNumDungeonMapLevels",   lua_ReturnZero},
-                // Bar offsets, added to a page number the line they
-                // are read on. No bonus or multi-cast bar is showing,
-                // and that is zero rather than nothing.
-                {"GetMultiCastBarOffset",    lua_ReturnZero},
+                // Offset added to NUM_ACTIONBAR_PAGES (6) in actionbutton.lua
+                // to map MultiCast buttons 1..12 onto action slots 133..144.
+                {"GetMultiCastBarOffset", [](lua_State* L) -> int {
+            lua_pushnumber(L, static_cast<double>(
+                game::spellclass::multiCastBarOffsetForExpansion(
+                    expansionLevelZeroBased(L) >= 2)));
+            return 1;
+        }},
                 // Which extra action bar the current form or stance uses.
                 // actionbutton.lua adds it to NUM_ACTIONBAR_PAGES to pick the
                 // page a bonus button reads from, so a flat zero left a druid

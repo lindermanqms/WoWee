@@ -398,3 +398,40 @@ TEST_CASE("Spell disposition uses spell effects and both implicit targets") {
     CHECK(spellDisposition({38, 0, 0}, {25, 0, 0}, {}) == SpellDisposition::Either);
     CHECK(spellDisposition({47, 0, 0}, {1, 0, 0}, {}) == SpellDisposition::Neutral);
 }
+
+TEST_CASE("MultiCast bar offset, action range, totem slot, and key spells",
+          "[spell][multicast]") {
+    CHECK(multiCastBarOffsetForExpansion(true) == 6);
+    CHECK(multiCastBarOffsetForExpansion(false) == 0);
+
+    CHECK_FALSE(isMultiCastAction(132));
+    CHECK(isMultiCastAction(133));
+    CHECK(isMultiCastAction(144));
+    CHECK_FALSE(isMultiCastAction(145));
+
+    // Relative ids (1..12) used by GetMultiCastTotemSpells.
+    CHECK(multiCastTotemSlot(0) == 0);
+    CHECK(multiCastTotemSlot(1) == 1);
+    CHECK(multiCastTotemSlot(2) == 2);
+    CHECK(multiCastTotemSlot(3) == 3);
+    CHECK(multiCastTotemSlot(4) == 4);
+    CHECK(multiCastTotemSlot(5) == 1);
+    CHECK(multiCastTotemSlot(12) == 4);
+    CHECK(multiCastTotemSlot(13) == 0);
+
+    // Full action slot ids (133..144) used by SetMultiCastSpell.
+    CHECK(multiCastTotemSlot(132) == 0);
+    CHECK(multiCastTotemSlot(133) == 1);
+    CHECK(multiCastTotemSlot(134) == 2);
+    CHECK(multiCastTotemSlot(135) == 3);
+    CHECK(multiCastTotemSlot(136) == 4);
+    CHECK(multiCastTotemSlot(137) == 1);
+    CHECK(multiCastTotemSlot(144) == 4);
+    CHECK(multiCastTotemSlot(145) == 0);
+
+    CHECK(isMultiCastSummonOrRecallSpell(66842));  // Call of the Elements
+    CHECK(isMultiCastSummonOrRecallSpell(66843));  // Call of the Ancestors
+    CHECK(isMultiCastSummonOrRecallSpell(66844));  // Call of the Spirits
+    CHECK(isMultiCastSummonOrRecallSpell(36936));  // Totemic Recall
+    CHECK_FALSE(isMultiCastSummonOrRecallSpell(3599));
+}

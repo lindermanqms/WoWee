@@ -33,6 +33,14 @@
 namespace wowee {
 namespace game {
 
+static bool isMultiCastRelevantSpell(GameHandler& owner, uint32_t spellId) {
+    if (spellclass::isMultiCastSummonOrRecallSpell(spellId)) return true;
+    owner.loadSpellNameCache();
+    const auto& cache = owner.spellNameCacheRef();
+    const auto it = cache.find(spellId);
+    return it != cache.end() && it->second.totemSlot != 0;
+}
+
 // Merge incoming cooldown with local remaining time - keeps local timer when
 // a stale/duplicate packet arrives after local countdown has progressed.
 static float mergeCooldownSeconds(float current, float incoming) {
@@ -1911,6 +1919,9 @@ void SpellHandler::handleInitialSpells(network::Packet& packet) {
 
     if (owner_.addonEventCallbackRef()) {
         owner_.addonEventCallbackRef()("SPELLS_CHANGED", {});
+        if (!isPreWotlk()) {
+            owner_.addonEventCallbackRef()("UPDATE_MULTI_CAST_ACTIONBAR", {});
+        }
         // A crafting window's recipes are the spells that just changed, and
         // it refreshes on its own event rather than on that one.
         if (craftingWindowOpen_) owner_.addonEventCallbackRef()("TRADE_SKILL_UPDATE", {});
@@ -2631,6 +2642,9 @@ void SpellHandler::handleLearnedSpell(network::Packet& packet) {
     if (!alreadyKnown && owner_.addonEventCallbackRef()) {
         owner_.addonEventCallbackRef()("LEARNED_SPELL_IN_TAB", {std::to_string(spellId)});
         owner_.addonEventCallbackRef()("SPELLS_CHANGED", {});
+        if (!isPreWotlk() && isMultiCastRelevantSpell(owner_, spellId)) {
+            owner_.addonEventCallbackRef()("UPDATE_MULTI_CAST_ACTIONBAR", {});
+        }
         // The mounts and critters list is built from the spellbook, so a new
         // spell can add to it. petpaperdollframe refreshes on this and on
         // nothing else, which is why the tab stayed as it was first drawn.
@@ -2666,6 +2680,9 @@ void SpellHandler::handleRemovedSpell(network::Packet& packet) {
     // throws rather than doing nothing.
     if (owner_.addonEventCallbackRef()) {
         owner_.addonEventCallbackRef()("SPELLS_CHANGED", {});
+        if (!isPreWotlk() && isMultiCastRelevantSpell(owner_, spellId)) {
+            owner_.addonEventCallbackRef()("UPDATE_MULTI_CAST_ACTIONBAR", {});
+        }
         // The mirror of COMPANION_LEARNED on the other side of this file. The
         // mounts and critters list is built from the spellbook, so losing a
         // spell can take one off it, and the pet tab refreshes on this and on
@@ -2748,6 +2765,10 @@ void SpellHandler::handleSupercededSpell(network::Packet& packet) {
         // honest answer as well as the working one.
         if (owner_.addonEventCallbackRef()) owner_.addonEventCallbackRef()("ACTIONBAR_SLOT_CHANGED", {"0"});
     }
+    if (!isPreWotlk() && owner_.addonEventCallbackRef() &&
+        (isMultiCastRelevantSpell(owner_, oldSpellId) || isMultiCastRelevantSpell(owner_, newSpellId))) {
+        owner_.addonEventCallbackRef()("UPDATE_MULTI_CAST_ACTIONBAR", {});
+    }
 
     if (!newSpellAlreadyAnnounced) {
         const std::string& newName = owner_.getSpellName(newSpellId);
@@ -2763,9 +2784,13 @@ void SpellHandler::handleUnlearnSpells(network::Packet& packet) {
     LOG_INFO("Unlearning ", spellCount, " spells");
 
     bool barChanged = false;
+    bool multiCastChanged = false;
     for (uint32_t i = 0; i < spellCount && packet.getRemainingSize() >= 4; ++i) {
         uint32_t spellId = packet.readUInt32();
         knownSpells_.erase(spellId);
+        if (!isPreWotlk() && !multiCastChanged && isMultiCastRelevantSpell(owner_, spellId)) {
+            multiCastChanged = true;
+        }
         LOG_INFO("  Unlearned spell: ", spellId);
         for (auto& slot : owner_.actionBarRef()) {
             if (slot.type == ActionBarSlot::SPELL && slot.id == spellId) {
@@ -2775,6 +2800,9 @@ void SpellHandler::handleUnlearnSpells(network::Packet& packet) {
         }
     }
     if (barChanged) owner_.saveCharacterConfig();
+    if (multiCastChanged && owner_.addonEventCallbackRef()) {
+        owner_.addonEventCallbackRef()("UPDATE_MULTI_CAST_ACTIONBAR", {});
+    }
 
     if (spellCount > 0) {
         owner_.addSystemChatMessage("Unlearned " + std::to_string(spellCount) + " spells");

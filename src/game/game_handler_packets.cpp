@@ -1,6 +1,7 @@
 #include "ui/framexml_takeover.hpp"
 #include "core/env_flag.hpp"
 #include "game/game_handler.hpp"
+#include "game/spell_classification.hpp"
 #include "game/achievement_criteria.hpp"
 #include "game/packed_time.hpp"
 #include "game/protocol_constants.hpp"
@@ -1359,8 +1360,12 @@ void GameHandler::registerCoreOpcodes() {
             rem -= 4;
             if (i >= ACTION_BAR_SLOTS) continue;
             if (packed == 0) {
-                // Empty slot - only clear if not already set to Attack/Hearthstone defaults
-                // so we don't wipe hardcoded fallbacks when the server sends zeros.
+                // Empty slot - preserve Attack/Hearthstone defaults on early slots,
+                // but always clear empty MultiCast slots (133..144) in WotLK so a
+                // cleared totem slot does not linger from stale local config.
+                if (hasModeByteExp && i >= game::spellclass::kMultiCastFirstAction - 1) {
+                    actionBar[i] = ActionBarSlot{};
+                }
                 continue;
             }
             uint8_t type = 0;
@@ -1419,6 +1424,9 @@ void GameHandler::registerCoreOpcodes() {
         // zero and against their own action, matched neither, and the bar
         // the server had just sent drew nothing.
         fireAddonEvent("ACTIONBAR_SLOT_CHANGED", {"0"});
+        if (hasModeByteExp) {
+            fireAddonEvent("UPDATE_MULTI_CAST_ACTIONBAR", {});
+        }
         packet.skipAll();
     };
 

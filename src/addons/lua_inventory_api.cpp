@@ -573,6 +573,21 @@ static int lua_IsConsumableItem(lua_State* L) {
     return 1;
 }
 
+static int lua_ItemDisposition(lua_State* L, bool helpful) {
+    auto* gh = getGameHandler(L);
+    const uint32_t spellId = gh ? itemUseSpell(gh->getItemInfo(itemIdFromArg(L, 1))) : 0;
+    bool matches = false;
+    if (gh && spellId != 0) {
+        gh->loadSpellNameCache();
+        const auto& spells = gh->spellNameCacheRef();
+        if (const auto it = spells.find(spellId); it != spells.end()) {
+            matches = helpful ? it->second.helpful : it->second.harmful;
+        }
+    }
+    lua_pushboolean(L, matches ? 1 : 0);
+    return 1;
+}
+
 // IsDressableItem(item) → whether the dress-up model can wear or hold it
 //
 // Armour and weapons only: everything else has no display slot, and the frame
@@ -3716,6 +3731,8 @@ void registerInventoryLuaAPI(lua_State* L) {
                 {"IsUsableItem",      lua_IsUsableItem},
                 {"IsItemInRange",     lua_IsItemInRange},
                 {"IsConsumableItem",  lua_IsConsumableItem},
+                {"IsHarmfulItem", [](lua_State* L) -> int { return lua_ItemDisposition(L, false); }},
+                {"IsHelpfulItem", [](lua_State* L) -> int { return lua_ItemDisposition(L, true); }},
                 {"GetItemFamily",     lua_GetItemFamily},
                 {"UseContainerItem",  lua_UseContainerItem},
                 // SortBags() - merge partial stacks, then order every bag slot.
