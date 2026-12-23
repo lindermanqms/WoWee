@@ -1534,27 +1534,41 @@ void M2Renderer::recreatePipelines() {
 void M2Renderer::collectGrassClearings(float minX, float minY, float maxX, float maxY,
                                        std::vector<pipeline::GrassClearingSource>& out) const {
     constexpr float kEase = 4.0f;
-    for (const auto& inst : instances) {
+    constexpr float kMaxClearing = 3.0f;
+    constexpr float kMaxReach = kMaxClearing + kEase;
+
+    auto consider = [&](const M2Instance& inst) {
         // The ground detail IS the grass's kin - clutter clearing the ground
         // around clutter would eat the whole field.
-        if (inst.cachedIsGroundDetail) continue;
+        if (inst.cachedIsGroundDetail) return;
 
         // Footprint radius from the horizontal bounds, capped: a fence post
         // clears its foot, a wagon its wheelbase, and a tree its trunk - not
         // the shadow of its crown, or every forest would be bald.
         const float ex = inst.worldBoundsMax.x - inst.worldBoundsMin.x;
         const float ey = inst.worldBoundsMax.y - inst.worldBoundsMin.y;
-        const float clearing = std::clamp(0.35f * std::max(ex, ey), 0.4f, 3.0f);
+        const float clearing = std::clamp(0.35f * std::max(ex, ey), 0.4f, kMaxClearing);
         const float reach = clearing + kEase;
 
         const float cx = 0.5f * (inst.worldBoundsMin.x + inst.worldBoundsMax.x);
         const float cy = 0.5f * (inst.worldBoundsMin.y + inst.worldBoundsMax.y);
         if (cx + reach < minX || cx - reach > maxX ||
             cy + reach < minY || cy - reach > maxY) {
-            continue;
+            return;
         }
         out.push_back({cx, cy, cx, cy, clearing, kEase});
+    };
+
+    if (nearSetGrid_.size() != instances.size()) {
+        for (const auto& inst : instances) consider(inst);
+        return;
     }
+
+    const float pad = kMaxReach + M2NearSetGrid::kRadiusSlack;
+    nearSetGrid_.forEachInBox(minX - pad, minY - pad, maxX + pad, maxY + pad,
+                              [&](uint32_t slot) {
+                                  if (slot < instances.size()) consider(instances[slot]);
+                              });
 }
 
 } // namespace rendering
