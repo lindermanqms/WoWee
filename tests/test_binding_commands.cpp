@@ -285,43 +285,35 @@ TEST_CASE_METHOD(Fixture, "Legacy native settings trim recognized rows and never
     CHECK(restarted.commandForKey("F9").empty());
 }
 
-TEST_CASE_METHOD(Fixture, "Override bindings respect priority, owner isolation and change reporting", "[bindings][override]") {
+TEST_CASE_METHOD(Fixture, "Override bindings respect priority and owner isolation", "[bindings][override]") {
     const int ownerA = 1;
     const int ownerB = 2;
     const int ownerC = 3;
 
-    // Redundant clears or invalid keys report no change.
-    CHECK_FALSE(manager.clearOverrides(&ownerA));
-    CHECK_FALSE(manager.setOverride(&ownerA, false, "NOT_A_KEY", "SPELL A"));
-    CHECK_FALSE(manager.setOverride(&ownerA, false, "Q", ""));
-
     // Regular override installs and takes effect in runtime resolution, not raw commandForKey.
     REQUIRE(manager.setBinding("Q", "BASE_Q"));
-    CHECK(manager.setOverride(&ownerA, false, "Q", "SPELL First"));
-    CHECK_FALSE(manager.setOverride(&ownerA, false, "Q", "SPELL First"));
+    manager.setOverride(&ownerA, false, "Q", "SPELL First");
     CHECK(manager.commandForKey("Q") == "BASE_Q");
     CHECK(manager.overrideForKey("Q") == "SPELL First");
     CHECK(manager.resolveCommand("Q") == "SPELL First");
 
     // Priority override beats a newer non-priority override.
-    CHECK(manager.setOverride(&ownerB, true, "Q", "CLICK BtnB:LeftButton"));
-    CHECK(manager.setOverride(&ownerC, false, "Q", "MACRO C"));
+    manager.setOverride(&ownerB, true, "Q", "CLICK BtnB:LeftButton");
+    manager.setOverride(&ownerC, false, "Q", "MACRO C");
     CHECK(manager.overrideForKey("Q") == "CLICK BtnB:LeftButton");
 
     // Between equal priority entries, the most recent wins.
-    CHECK(manager.setOverride(&ownerA, true, "Q", "ITEM Hearthstone"));
+    manager.setOverride(&ownerA, true, "Q", "ITEM Hearthstone");
     CHECK(manager.overrideForKey("Q") == "ITEM Hearthstone");
 
     // Removing one key for one owner leaves others intact.
-    CHECK(manager.setOverride(&ownerA, false, "Q", ""));
-    CHECK_FALSE(manager.setOverride(&ownerA, false, "Q", ""));
+    manager.setOverride(&ownerA, false, "Q", "");
     CHECK(manager.overrideForKey("Q") == "CLICK BtnB:LeftButton");
 
     // Clearing by owner removes only that owner's entries.
-    CHECK(manager.clearOverrides(&ownerB));
-    CHECK_FALSE(manager.clearOverrides(&ownerB));
+    manager.clearOverrides(&ownerB);
     CHECK(manager.overrideForKey("Q") == "MACRO C");
-    CHECK(manager.clearOverrides(&ownerC));
+    manager.clearOverrides(&ownerC);
     CHECK(manager.overrideForKey("Q").empty());
     CHECK(manager.resolveCommand("Q") == "BASE_Q");
 }

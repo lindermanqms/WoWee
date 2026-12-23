@@ -62,8 +62,8 @@ public:
     /// never saved, and gone when their owner clears them. A priority one wins
     /// over the others, and between equals the latest does. An empty command
     /// takes back the owner's override of that key.
-    bool setOverride(const void* owner, bool priority, const std::string& key, const std::string& command);
-    bool clearOverrides(const void* owner);
+    void setOverride(const void* owner, bool priority, const std::string& key, const std::string& command);
+    void clearOverrides(const void* owner);
     void clearAllOverrides() { overrides_.clear(); }
     /// The command laid over exactly this key, or empty.
     [[nodiscard]] std::string overrideForKey(const std::string& key) const;

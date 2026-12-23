@@ -1783,11 +1783,8 @@ static int lua_RunBinding(lua_State* L) {
 static int layOverride(lua_State* L, const std::string& command) {
     luaL_checktype(L, 1, LUA_TTABLE);
     seedBindingDefaults();
-    const bool changed = wowee::ui::KeybindingManager::getInstance().setOverride(
+    wowee::ui::KeybindingManager::getInstance().setOverride(
         lua_topointer(L, 1), lua_toboolean(L, 2) != 0, luaL_checkstring(L, 3), command);
-    if (changed) {
-        if (auto* gh = getGameHandler(L)) gh->fireAddonEvent("UPDATE_BINDINGS", {});
-    }
     return 0;
 }
 static int lua_SetOverrideBinding(lua_State* L) {
@@ -1832,9 +1829,7 @@ static int lua_IsAttackSpell(lua_State* L) {
 static int lua_AnswerNo(lua_State* L) { lua_pushboolean(L, 0); return 1; }
 static int lua_ClearOverrideBindings(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
-    if (wowee::ui::KeybindingManager::getInstance().clearOverrides(lua_topointer(L, 1))) {
-        if (auto* gh = getGameHandler(L)) gh->fireAddonEvent("UPDATE_BINDINGS", {});
-    }
+    wowee::ui::KeybindingManager::getInstance().clearOverrides(lua_topointer(L, 1));
     return 0;
 }
 

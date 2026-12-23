@@ -1622,6 +1622,13 @@ bool AddonManager::loadAddon(const TocFile& addon) {
             if (!loadXmlFile(fullPath, 0)) success = false;
         }
     }
+    // Never in the .toc: the client picks an addon's Bindings.xml up by name.
+    // Without it the addon's commands take a key and do nothing when pressed.
+    if (const auto bindings = resolveChild(addon.basePath, "Bindings.xml");
+        !bindings.empty() && !loadXmlFile(bindings.string(), 0)) {
+        LOG_WARNING("AddonManager: '", addon.addonName, "' has unreadable key bindings: ",
+                    lastXmlError_);
+    }
     luaEngine_.setCurrentAddon(outerAddon);
 
     // Fired whether or not every file ran, as the real client does: one bad
