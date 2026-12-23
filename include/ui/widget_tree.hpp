@@ -233,6 +233,9 @@ struct Widget {
     bool strataExplicit = false;
     int level = 0;
     bool levelExplicit = false;
+    /// SetFrameLevel put it under its parent on purpose, as addons do with a
+    /// backdrop: a child at the parent's level minus one, drawn behind it.
+    bool levelBelowParent = false;
     DrawLayer layer = DrawLayer::Artwork;
     int subLevel = 0;
 
@@ -638,6 +641,9 @@ struct Widget {
     /// animation system.
     bool  visibleChain = false;
     bool  visible = false;      ///< visibleChain, and anchored somewhere
+    /// Has a position: its anchors lead back to the screen. A frame can have one
+    /// when its parent does not, by anchoring to something else.
+    bool  placed = true;
     /// Whether the interface has been told this is on screen. Visibility is
     /// not a property a frame sets - it is shown, and every ancestor shown too
     /// - so becoming visible has to be noticed rather than announced at the

@@ -1,5 +1,6 @@
 #include <cstring>
 #include "ui/widget_renderer.hpp"
+#include "addons/addon_files.hpp"
 #include "ui/text_markup.hpp"
 #include "ui/simple_html.hpp"
 #include "ui/link_hit.hpp"
@@ -27,6 +28,19 @@
 #include <map>
 #include <string>
 #include <vector>
+
+// Its own copy: loading_screen.cpp's is not linked into the headless tools.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_TGA
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace wowee {
 namespace ui {
@@ -80,6 +94,23 @@ const VkDescriptorSet* WidgetRenderer::cachedTexture(const std::string& path,
     return (it == textures_.end()) ? nullptr : &it->second;
 }
 
+namespace {
+/// The game's art is BLP; addons ship TGA as often.
+pipeline::BLPImage decodeTexture(const std::vector<uint8_t>& data) {
+    if (data.size() >= 4 && std::memcmp(data.data(), "BLP", 3) == 0) {
+        return pipeline::BLPLoader::load(data);
+    }
+    pipeline::BLPImage image;
+    int channels = 0;
+    if (stbi_uc* pixels = stbi_load_from_memory(data.data(), static_cast<int>(data.size()),
+                                                &image.width, &image.height, &channels, 4)) {
+        image.data.assign(pixels, pixels + static_cast<size_t>(image.width) * image.height * 4);
+        stbi_image_free(pixels);
+    }
+    return image;
+}
+} // namespace
+
 VkDescriptorSet WidgetRenderer::resident(const std::string& path, bool add) const {
     if (path.empty()) return kMissing;
     const VkDescriptorSet* set = cachedTexture(path, add);
@@ -89,6 +120,11 @@ VkDescriptorSet WidgetRenderer::resident(const std::string& path, bool add) cons
 std::vector<uint8_t> WidgetRenderer::readTextureFile(const std::string& path,
                                                      std::string& resolvedOut) {
     if (!assets_ || path.empty()) return {};
+
+    if (const auto file = addons::findAddonFile(path, {".blp", ".tga"}); !file.empty()) {
+        resolvedOut = file.string();
+        return addons::readAddonFile(file);
+    }
 
     // Addons write "Interface\\Foo\\Bar" without the extension as often as with
     // it, and the real client accepts both.
@@ -152,7 +188,7 @@ VkDescriptorSet WidgetRenderer::texture(const std::string& path, bool add) {
         textures_[key] = kMissing;
         return kMissing;
     }
-    auto image = pipeline::BLPLoader::load(data);
+    auto image = decodeTexture(data);
     if (!image.isValid()) {
         LOG_WARNING("Widget texture unreadable: ", resolved);
         textures_[key] = kMissing;
@@ -194,7 +230,7 @@ bool WidgetRenderer::textureSize(const std::string& path, float& w, float& h) {
     std::string resolved;
     auto data = readTextureFile(path, resolved);
     if (data.empty()) { textureSizes_[path] = {0.0f, 0.0f}; return false; }
-    const auto image = pipeline::BLPLoader::load(data);
+    const auto image = decodeTexture(data);
     if (!image.isValid() || image.width == 0 || image.height == 0) {
         textureSizes_[path] = {0.0f, 0.0f};
         return false;

@@ -909,11 +909,19 @@ void WidgetTree::layoutWidgetSelf(uint32_t id, float screenW, float screenH) {
     // is already re-derived on demand by resolveWidget when something asks
     // for it - so if most of these are hidden, not walking them is the fix.
     if (w->visibleChain) ++visibleThisPass_;
-    // Drawing inherits from the parent's *drawing*, not from the chain: an
-    // anchored child of an unanchored frame has nowhere to be either, because
-    // the thing it is anchored to has no position. Deriving this from the
-    // chain instead put those children back on screen.
-    w->visible = w->shown && (!parent || parent->visible) && !unanchoredFrame;
+    // Drawing needs a position besides. An anchored child of an unanchored frame
+    // has nowhere to be either - unless its anchors name something else, as
+    // every unit frame of ElvUI's does under an unanchored ElvUF_Parent. Only
+    // the frame that is anchored to nothing goes undrawn, and what hangs off it.
+    w->placed = !unanchoredFrame;
+    if (w->anchors.empty()) {
+        w->placed = w->placed && (!parent || parent->placed);
+    }
+    for (const Anchor& anchor : w->anchors) {
+        const Widget* target = anchor.relativeTo != 0 ? get(anchor.relativeTo) : parent;
+        if (target && !target->placed) w->placed = false;
+    }
+    w->visible = w->visibleChain && w->placed;
     // Clipping is inherited: anything under a scroll frame is bounded by it,
     // however deep, because a scroll child holds frames of its own.
     //
@@ -935,7 +943,8 @@ void WidgetTree::layoutWidgetSelf(uint32_t id, float screenW, float screenH) {
     // makes a button's own regions land on top of the frame holding it.
     w->effStrata = w->strataExplicit ? w->strata : (parent ? parent->effStrata : FrameStrata::Medium);
     w->effLevel  = w->levelExplicit  ? w->level  : (parent ? parent->effLevel + 1 : 0);
-    // ...and never below the parent, whatever the two lines above worked out.
+    // ...and never below the parent, whatever the two lines above worked out,
+    // unless that is where SetFrameLevel was asked to put it.
     //
     // The level a child inherits is read off the parent, so a parent raised
     // after its children were resolved leaves them at a level computed from
@@ -948,7 +957,7 @@ void WidgetTree::layoutWidgetSelf(uint32_t id, float screenW, float screenH) {
     //
     // Ties are settled by creation order, so a backdrop declared before the
     // buttons still sits behind them once all three are on the same level.
-    if (parent && w->effLevel < parent->effLevel) {
+    if (parent && w->effLevel < parent->effLevel && !w->levelBelowParent) {
         w->effLevel = parent->effLevel + 1;
     }
     // Multiplied down the chain, so scaling a window scales everything in it.

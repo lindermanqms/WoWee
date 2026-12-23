@@ -35,7 +35,11 @@ function GetNumPartyMembers() return S.party or 0 end
 struct Lua {
     lua_State* L = luaL_newstate();
     Lua() {
-        luaL_openlibs(L);
+        // The client links no package library, so luaL_openlibs would not link.
+        for (const lua_CFunction open : {luaopen_base, luaopen_string, luaopen_table, luaopen_math}) {
+            lua_pushcfunction(L, open);
+            lua_call(L, 0, 0);
+        }
         run(kPlayer);
         run(wowee::addons::kSecureCmdOptionsLua);
     }

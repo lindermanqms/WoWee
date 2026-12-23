@@ -1,4 +1,5 @@
 #include "addons/addon_manager.hpp"
+#include "addons/addon_files.hpp"
 #include "addons/lua_handler_globals.hpp"
 #include "addons/addon_lua_snippets.hpp"
 #include "addons/lua_api_registrations.hpp"
@@ -201,6 +202,7 @@ void AddonManager::scanAddons(const std::string& addonsPath) {
         std::string tocPath = (dir / (dirName + ".toc")).string();
         auto toc = parseTocFile(tocPath);
         if (!toc) { ++noToc; continue; }
+        registerAddonDirectory(toc->addonName, dir);
 
         if (toc->isLoadOnDemand()) {
             ++loadOnDemand;
@@ -224,6 +226,12 @@ void AddonManager::scanAddons(const std::string& addonsPath) {
                  "' (", toc->files.size(), " files) from ", dir.string());
         addons_.push_back(std::move(*toc));
     }
+
+    // Blizzard's own come first wherever they were found, as in the client:
+    // ElvUI copies MAX_WATCHED_TOKENS out of Blizzard_TokenUI as it loads.
+    std::stable_partition(addons_.begin(), addons_.end(), [](const TocFile& toc) {
+        return toc.addonName.rfind("Blizzard_", 0) == 0 || toc.addonName.rfind("blizzard_", 0) == 0;
+    });
 
     // Say what happened even when nothing loads, which is the case that used to
     // be silent: every Blizzard addon in a stock Interface directory is

@@ -65,10 +65,13 @@
 #include "pipeline/asset_manager.hpp"
 #include "ui/interface_fonts.hpp"
 #include "framexml_frame_dump.hpp"
+#include "framexml_scene.hpp"
 #include "ui/link_hit.hpp"
 #include "game/expansion_profile.hpp"
 #include "game/game_handler.hpp"
 #include "game/game_services.hpp"
+#include "pipeline/spell_icon_paths.hpp"
+#include "pipeline/dbc_loader.hpp"
 #include "game/character.hpp"
 #include "game/spell_handler.hpp"
 
@@ -249,6 +252,7 @@ int main(int argc, char** argv) {
     //
     // Before the interface loads, as in the client: an addon reads its faction,
     // realm and spell names while its files run.
+    wowee::game::GameHandler* sceneGame = nullptr;
     if (std::any_of(argv + 2, argv + argc,
                     [](const char* a) { return std::strcmp(a, "--player") == 0; })) {
         static wowee::game::GameServices svc;
@@ -257,6 +261,7 @@ int main(int argc, char** argv) {
         // rather than the empty they give with no assets behind them.
         if (haveAssets) svc.assetManager = &assets;
         static wowee::game::GameHandler gh(svc);
+        sceneGame = &gh;
         constexpr uint64_t kGuid = 0x0000000000000001ull;
         gh.setPlayerGuid(kGuid);
         // Through the character list, because that is where the client
@@ -299,11 +304,20 @@ int main(int argc, char** argv) {
         // non-empty. Without it SpellButton_UpdateButton hides the icon and
         // SpellButton_OnDrag's `not IconTexture:IsShown()` guard returns
         // before PickupSpell - a drag that looks broken but is only a
-        // spellbook with no icons, which is what the client draws over a
-        // realm and the harness cannot. The path need not resolve to pixels;
-        // the guard only asks whether the texture is shown.
-        gh.setSpellIconPathResolver(
-            [](uint32_t) { return std::string("Interface\\Icons\\INV_Misc_QuestionMark"); });
+        // spellbook with no icons. The real art, so a picture shows it.
+        gh.setSpellIconPathResolver([am = svc.assetManager](uint32_t spell) {
+            static std::unordered_map<uint32_t, std::string> paths;
+            static std::shared_ptr<wowee::pipeline::DBCFile> spells;
+            if (am && !spells) {
+                wowee::pipeline::loadSpellIconPaths(am, paths);
+                spells = am->loadDBC("Spell.dbc");
+            }
+            constexpr uint32_t kIconField = 133;  // 3.3.5a
+            const int32_t row = spells ? spells->findRecordById(spell) : -1;
+            const auto icon = row < 0 ? paths.end() : paths.find(spells->getUInt32(row, kIconField));
+            return icon != paths.end() ? icon->second
+                                       : std::string("Interface\\Icons\\INV_Misc_QuestionMark");
+        });
         // A quest in the log, with the text the server sends only on
         // query, so the quest-log detail has something real to lay out.
         // Without it GetQuestLogQuestText answers empty and "the
@@ -333,6 +347,9 @@ int main(int argc, char** argv) {
             }
         }
         if (auto* engine = mgr.getLuaEngine()) engine->setGameHandler(&gh);
+        gh.setAddonEventCallback([&mgr](const std::string& event, const std::vector<std::string>& args) {
+            mgr.fireEvent(event, args);
+        });
         // And an entity, because a character alone is not a unit.
         //
         // resolveUnit answers out of the EntityManager, so with nothing in
@@ -383,7 +400,12 @@ int main(int argc, char** argv) {
     // broken interface.
     std::vector<std::string> addonFailures;
     int refused = 0;
+    // Loading every panel is a test of the panels, and leaves them all on screen.
+    // --ondemand leaves them for whatever asks, as the client does.
+    bool onDemandOnly = false;
+    for (int i = 2; i < argc; ++i) onDemandOnly |= std::strcmp(argv[i], "--ondemand") == 0;
     for (const auto& addon : mgr.getLoadOnDemandAddons()) {
+        if (onDemandOnly) break;
         // The one the client refuses on purpose, refused here too.
         //
         // That decision lives in the LoadAddOn *binding*, so asking the
@@ -580,6 +602,8 @@ int main(int argc, char** argv) {
         // Sixteen milliseconds a tick, which is the frame this client aims at,
         // so anything measured in seconds advances at the rate it really would.
         if (std::strcmp(argv[i], "--player") == 0) continue;  // done before loading
+        if (std::strcmp(argv[i], "--ondemand") == 0) continue;
+        if (sceneGame && scene::apply(argv[i], *sceneGame, mgr)) continue;
         // --hit:X,Y says which frame the client's own hit test lands on.
         //
         // Window pixels like --mouse, so the two agree. Reimplementing the

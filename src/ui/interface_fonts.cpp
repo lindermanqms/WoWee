@@ -1,4 +1,5 @@
 #include "ui/interface_fonts.hpp"
+#include "addons/addon_files.hpp"
 
 #include <imgui.h>
 #include <cfloat>
@@ -58,7 +59,16 @@ void registerInterfaceFace(const std::string& pathOrName, ImFont* font) {
 ImFont* interfaceFace(const std::string& pathOrName) {
     if (pathOrName.empty()) return nullptr;
     const auto it = faces().find(faceKey(pathOrName));
-    return (it == faces().end()) ? nullptr : it->second;
+    if (it != faces().end()) return it->second;
+    // An addon's own face, opened the first time something is written in it.
+    if (ImGui::GetCurrentContext() == nullptr || ImGui::GetIO().Fonts->Locked) return nullptr;
+    ImFont* font = nullptr;
+    if (const auto file = addons::findAddonFile(pathOrName, {".ttf"}); !file.empty()) {
+        ImFontConfig config;
+        config.ExtraSizeScale = fontEmSizeScaleOfFile(file.string());
+        font = ImGui::GetIO().Fonts->AddFontFromFileTTF(file.string().c_str(), 16.0f, &config);
+    }
+    return faces()[faceKey(pathOrName)] = font;
 }
 
 ImFont* interfaceFaceOrDefault(const std::string& fontFace) {

@@ -2455,6 +2455,28 @@ TEST_CASE("Anchors decide a size only when they pin opposite edges",
     CHECK_FALSE(anchorsSpanAxis({}, true));
 }
 
+TEST_CASE("An unanchored frame hides only what is positioned by it", "[widget][layout]") {
+    WidgetTree tree;
+    const uint32_t screen = tree.create(WidgetKind::Frame, 0, "Screen");
+    tree.addPoint(screen, Anchor{});
+    const uint32_t holder = tree.create(WidgetKind::Frame, screen, "Holder");
+    const uint32_t adrift = tree.create(WidgetKind::Frame, holder, "Adrift");
+    tree.addPoint(adrift, Anchor{});
+    const uint32_t elsewhere = tree.create(WidgetKind::Frame, holder, "Elsewhere");
+    Anchor toScreen;
+    toScreen.relativeTo = screen;
+    tree.addPoint(elsewhere, toScreen);
+
+    tree.layout(kScreenW, kScreenH);
+    CHECK_FALSE(tree.get(holder)->visible);
+    CHECK_FALSE(tree.get(adrift)->visible);
+    CHECK(tree.get(elsewhere)->visible);
+
+    tree.get(holder)->shown = false;
+    tree.layout(kScreenW, kScreenH);
+    CHECK_FALSE(tree.get(elsewhere)->visible);
+}
+
 TEST_CASE("A scroll frame's child is visible without anchors of its own",
           "[widget][layout][scroll]") {
     // A scroll child carries no anchors: SetScrollChild positions it, the

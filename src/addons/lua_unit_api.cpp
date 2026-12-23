@@ -93,6 +93,11 @@ static int lua_UnitHealthMax(lua_State* L) {
     return 1;
 }
 
+/// Rage and runic power travel in tenths; the interface is told whole points.
+static uint32_t shownPower(uint8_t type, uint32_t value) {
+    return (type == 1 || type == 6) ? value / 10 : value;
+}
+
 /// UnitPower(unit, powerType) - the second argument names *which* bar.
 ///
 /// Absent, it means the one the unit is using, which is what the main power
@@ -110,7 +115,8 @@ static int lua_UnitPower(lua_State* L) {
     const uint8_t want = byType ? static_cast<uint8_t>(lua_tonumber(L, 2)) : 0;
     auto* unit = resolveUnit(L, uid);
     if (unit) {
-        lua_pushnumber(L, byType ? unit->getPowerByType(want) : unit->getPower());
+        lua_pushnumber(L, shownPower(byType ? want : unit->getPowerType(),
+                                     byType ? unit->getPowerByType(want) : unit->getPower()));
     } else {
         auto* gh = getGameHandler(L);
         std::string uidStr(uid);
@@ -120,7 +126,7 @@ static int lua_UnitPower(lua_State* L) {
         // Party stats carry one power and say which it is, so a request for a
         // different one is answered with nothing rather than with that.
         const bool same = pm && (!byType || pm->powerType == want);
-        lua_pushnumber(L, same ? pm->curPower : 0);
+        lua_pushnumber(L, same ? shownPower(pm->powerType, pm->curPower) : 0);
     }
     return 1;
 }
@@ -134,7 +140,8 @@ static int lua_UnitPowerMax(lua_State* L) {
     const uint8_t want = byType ? static_cast<uint8_t>(lua_tonumber(L, 2)) : 0;
     auto* unit = resolveUnit(L, uid);
     if (unit) {
-        lua_pushnumber(L, byType ? unit->getMaxPowerByType(want) : unit->getMaxPower());
+        lua_pushnumber(L, shownPower(byType ? want : unit->getPowerType(),
+                                     byType ? unit->getMaxPowerByType(want) : unit->getMaxPower()));
     } else {
         auto* gh = getGameHandler(L);
         std::string uidStr(uid);
@@ -142,7 +149,7 @@ static int lua_UnitPowerMax(lua_State* L) {
         uint64_t guid = gh ? resolveUnitGuid(gh, uidStr) : 0;
         const auto* pm = findPartyMember(gh, guid);
         const bool same = pm && (!byType || pm->powerType == want);
-        lua_pushnumber(L, same ? pm->maxPower : 0);
+        lua_pushnumber(L, same ? shownPower(pm->powerType, pm->maxPower) : 0);
     }
     return 1;
 }

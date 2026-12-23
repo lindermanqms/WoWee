@@ -1027,6 +1027,12 @@ static int lua_Region_SetParent(lua_State* L) {
 static int lua_Region_GetParent(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     lua_getfield(L, 1, "__parent");
+    // UIParent is recorded as its own parent. In the client it has none, and
+    // code that climbs to the top of the tree stops there.
+    if (lua_rawequal(L, 1, -1)) {
+        lua_pop(L, 1);
+        lua_pushnil(L);
+    }
     return 1;
 }
 
@@ -3630,7 +3636,8 @@ int lua_Texture_SetTexture(lua_State* L) {
         w->solidColor = false;
         w->texturePath = luaL_optstring(L, 2, "");
     }
-    return 0;
+    lua_pushnumber(L, 1);  // the client's "it loaded"; the file is read later here
+    return 1;
 }
 int lua_Texture_GetTexture(lua_State* L) {
     const auto* w = widgetOf(L, 1);
@@ -3776,6 +3783,8 @@ int lua_Frame_SetFrameLevel(lua_State* L) {
     if (tree && id) tree->shiftExplicitLevels(id, wanted - w->effLevel);
     w->level = wanted;
     w->levelExplicit = true;
+    const auto* parent = tree ? tree->get(w->parent) : nullptr;
+    w->levelBelowParent = parent && wanted < parent->effLevel;
     return 0;
 }
 int lua_FontString_SetText(lua_State* L) {
@@ -4306,7 +4315,8 @@ void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
         luaL_dostring(L,
             "local known = __WoweeWidgetMethods or {} "
             "return { __index = setmetatable({}, { __index = function(_, k) "
-            "  if type(k)=='string' and known[k] then return function() end end "
+            // Not a frame's: addons tell the two apart by asking for one.
+            "  if type(k)=='string' and known[k] and rawget(__WoweeFrameMT, k) == nil then return function() end end "
             "end }) }");
         lua_getfield(L, -1, "__index");
         lua_pushnil(L);
@@ -5379,7 +5389,29 @@ int lua_StatusBar_SetOrientation(lua_State* L) {
 }
 
 // Frame method: frame:CreateTexture(name, layer) → a real region
+/// "$parentFoo" at `arg` becomes the name of the nearest named owner plus "Foo",
+/// as it does in XML. `owner` is the stack index of the parent.
+static void expandParentName(lua_State* L, int arg, int owner) {
+    if (lua_type(L, arg) != LUA_TSTRING) return;
+    const std::string name = lua_tostring(L, arg);
+    if (strncasecmp(name.c_str(), "$parent", 7) != 0) return;
+    if (lua_isstring(L, owner)) lua_getglobal(L, lua_tostring(L, owner));
+    else if (lua_istable(L, owner)) lua_pushvalue(L, owner);
+    else lua_getglobal(L, "UIParent");
+    std::string prefix;
+    if (auto* tree = wowee::addons::getWidgetTree(L)) {
+        for (const auto* w = tree->get(widgetIdOf(L, lua_gettop(L))); w; w = tree->get(w->parent)) {
+            if (!w->name.empty()) { prefix = w->name; break; }
+        }
+    }
+    lua_pop(L, 1);
+    const std::string full = prefix + name.substr(7);
+    lua_pushlstring(L, full.data(), full.size());
+    lua_replace(L, arg);
+}
+
 static int lua_Frame_CreateTexture(lua_State* L) {
+    expandParentName(L, 2, 1);
     auto* tree = wowee::addons::getWidgetTree(L);
     const uint32_t parent = widgetIdOf(L, 1);
     const char* name = luaL_optstring(L, 2, "");
@@ -5417,6 +5449,7 @@ static int lua_Frame_CreateTexture(lua_State* L) {
 
 // Frame method: frame:CreateFontString(name, layer, template) → a real region
 static int lua_Frame_CreateFontString(lua_State* L) {
+    expandParentName(L, 2, 1);
     auto* tree = wowee::addons::getWidgetTree(L);
     const uint32_t parent = widgetIdOf(L, 1);
     const char* name = luaL_optstring(L, 2, "");
@@ -5556,6 +5589,7 @@ static int lua_RecordMissingApi(lua_State* L) {
 
 // CreateFrame(frameType, name, parent, template)
 static int lua_CreateFrame(lua_State* L) {
+    expandParentName(L, 2, 3);
     const char* frameType = luaL_optstring(L, 1, "Frame");
     const char* name = luaL_optstring(L, 2, nullptr);
     // Which of the per-type methods go on this frame; see where they are set,

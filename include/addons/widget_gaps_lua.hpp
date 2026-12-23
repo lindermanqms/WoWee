@@ -168,11 +168,58 @@ end)
 add(texture, 'SetGradientAlpha', function(self, _, r1, g1, b1, a1, r2, g2, b2, a2)
     self:SetVertexColor((r1 + r2) / 2, (g1 + g2) / 2, (b1 + b2) / 2, (a1 + a2) / 2)
 end)
+-- Counter-clockwise about the middle, by sampling each corner from the picture
+-- turned the other way.
+texture.SetRotation = function(self, angle)
+    local c, s = math.cos(angle or 0) / 2, math.sin(angle or 0) / 2
+    local function corner(x, y) return 0.5 + x * c - y * s, 0.5 + x * s + y * c end
+    local ax, ay = corner(-1, -1)
+    local bx, by = corner(-1, 1)
+    local cx, cy = corner(1, -1)
+    self:SetTexCoord(ax, ay, bx, by, cx, cy, corner(1, 1))
+end
 add(texture, 'IsDesaturated', function(self) return rawget(self, '__desaturated') end)
 add(fontString, 'GetShadowColor', function() return 0, 0, 0, 1 end)
 add(fontString, 'GetShadowOffset', function() return 0, 0 end)
 add(fontString, 'CanNonSpaceWrap', function() return 1 end)
 add(fontString, 'SetMultilineIndent', function() end)
+
+-- Tiling is not drawn: a bar's picture is stretched along it either way.
+remember(texture, 'SetHorizTile', 'GetHorizTile', nil)
+remember(texture, 'SetVertTile', 'GetVertTile', nil)
+
+-- An edit box's first five regions are the client's own: its text, three pieces
+-- of selection and the cursor. Addons count past them to reach the art.
+do
+    local regions = mt.GetRegions
+    mt.GetRegions = function(self)
+        local kind = self:GetObjectType()
+        -- A label replaced by the button's <ButtonText> is no longer a region.
+        if kind == 'Button' or kind == 'CheckButton' then
+            local label, kept = rawget(self, '__fontString'), {}
+            for _, region in ipairs({regions(self)}) do
+                if region == label or region:GetObjectType() ~= 'FontString' or
+                   region:GetName() or (region:GetText() or '') ~= '' then
+                    kept[#kept + 1] = region
+                end
+            end
+            return unpack(kept)
+        end
+        if kind ~= 'EditBox' then return regions(self) end
+        local own = rawget(self, '__ownRegions')
+        if not own then
+            own = {self:CreateFontString()}
+            for i = 2, 5 do own[i] = self:CreateTexture() end
+            for i = 1, 5 do own[i]:Hide() own[own[i]] = true end
+            rawset(self, '__ownRegions', own)
+        end
+        local all = {unpack(own, 1, 5)}
+        for _, region in ipairs({regions(self)}) do
+            if not own[region] then all[#all + 1] = region end
+        end
+        return unpack(all)
+    end
+end
 
 -- Animations
 for class, kind in pairs({[group] = 'AnimationGroup', [anim] = 'Animation'}) do
@@ -221,6 +268,22 @@ function CreateFont(name)
     local object = setmetatable({name = name, height = 12, r = 1, g = 1, b = 1, a = 1}, __WoweeFontMT)
     if name then _G[name] = object end
     return object
+end
+
+-- RestrictedFrames stands a second table in for a frame, {[0] = frame[0],
+-- [1] = frame}, and calls methods on it. The client finds the frame through [0];
+-- here a frame's state is in its table, so the stand-in reads and writes that.
+do
+    local real = setmetatable
+    function setmetatable(t, meta)
+        if type(t) == 'table' and rawget(t, 0) ~= nil then
+            local original = rawget(t, 1)
+            if type(original) == 'table' and rawget(original, 0) == rawget(t, 0) then
+                return real(t, {__index = original, __newindex = original})
+            end
+        end
+        return real(t, meta)
+    end
 end
 
 -- Globals
