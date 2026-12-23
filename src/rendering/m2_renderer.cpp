@@ -525,7 +525,7 @@ bool M2Renderer::initialize(VkContext* ctx, VkDescriptorSetLayout perFrameLayout
     // each doubling reallocates the whole thing mid-frame: measured at 8.9ms
     // crossing 32k and 18.5ms crossing 64k, doubling again each time. Take that
     // allocation up front, where a stall is invisible.
-    instances.reserve(65536);
+    instances.reserve(262144);
 
     const unsigned hc = std::thread::hardware_concurrency();
     const size_t availableCores = (hc > 1u) ? static_cast<size_t>(hc - 1u) : 1ull;
