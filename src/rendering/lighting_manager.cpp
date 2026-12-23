@@ -395,7 +395,7 @@ void LightingManager::update(const glm::vec3& playerPos, uint32_t mapId, uint32_
         newParams.fogEnd = 300.0f;
     } else if (!activeVolumes_.empty()) {
         // Outdoor with DBC lighting - blend multiple volumes
-        newParams = {}; // Zero-initialize
+        newParams = LightingParams::none();
         glm::vec3 blendedDir(0.0f);  // Accumulate weighted directions
 
         // The first MAX_BLEND_VOLUMES only: the list is the whole
@@ -503,13 +503,6 @@ void LightingManager::update(const glm::vec3& playerPos, uint32_t mapId, uint32_
         newParams.fogEnd *= scale;
     }
 
-    // Every lit shader adds these as `ambient + diffuse * N-dot-L`, and on
-    // ground facing the sun that is nearly their plain sum. 82% of the
-    // client's 844 LightParams rows exceed 1.0 in some channel at noon, the
-    // worst reaching 2.00, and clipping happens per channel - the ones that
-    // overflow stop while the rest keep their value, and the hue slides toward
-    // whatever saturated. Scaling both together keeps the hue and only ever
-    // darkens.
     applyLightHeadroom(newParams.ambientColor, newParams.diffuseColor);
 
     // What the sky is being told, whenever it changes.

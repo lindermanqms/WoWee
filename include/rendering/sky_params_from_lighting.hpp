@@ -30,7 +30,7 @@ inline SkyParams skyParamsFromLighting(float timeOfDay, float gameTime,
     params.timeOfDay = timeOfDay;
     params.gameTime = gameTime;
     if (lighting) {
-        params.directionalDir = lighting->directionalDir;
+        params.directionalDir = lighting->discDir;
         params.sunColor = lighting->diffuseColor;
         params.skyTopColor = lighting->skyTopColor;
         params.skyMiddleColor = lighting->skyMiddleColor;

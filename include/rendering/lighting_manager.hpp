@@ -35,6 +35,19 @@ struct LightingParams {
 
     float cloudDensity = 0.3f;                      // Cloud density/opacity
     float horizonGlow = 0.3f;                       // Horizon glow intensity
+
+    /// Nothing at all, to add weighted lights onto. `LightingParams{}` is a
+    /// bright day rather than zero, and it was being added to every zone.
+    static LightingParams none() {
+        LightingParams p;
+        for (glm::vec3* v : {&p.ambientColor, &p.diffuseColor, &p.directionalDir, &p.fogColor,
+                             &p.skyTopColor, &p.skyMiddleColor, &p.skyBand1Color,
+                             &p.skyBand2Color}) {
+            *v = glm::vec3(0.0f);
+        }
+        p.fogStart = p.fogEnd = p.fogDensity = p.cloudDensity = p.horizonGlow = 0.0f;
+        return p;
+    }
 };
 
 /** Apply any authored ambience that must remain stable regardless of world time. */
