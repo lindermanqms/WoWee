@@ -1233,7 +1233,9 @@ private:
     float nearSetBaseDist_ = 0.0f;       ///< base doodad distance it was built for
     float nearSetViewDist_ = 0.0f;
     float nearSetGroundDist_ = 0.0f;
-    bool nearSetDirty_ = true;
+    // Renderer::update runs M2Renderer::update (which reads/clears this via
+    // refreshNearSet) on frameWorkers() alongside main-thread work.
+    std::atomic<bool> nearSetDirty_{true};
     /// What is created goes in unasked. A tile streaming in brings thousands,
     /// most of them far off, so past this many the set is built again.
     static constexpr size_t kNearSetUnsorted = 1024;

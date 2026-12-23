@@ -28,8 +28,9 @@ constexpr float kShadowSlack = 0.15f;
 void M2Renderer::noteInstanceMoved(M2Instance& inst) {
     if (inst.moved) return;
     inst.moved = true;
-    // Marked rather than filed: the update worker may be walking the lists.
-    if (!inst.inNearSet) nearSetDirty_ = true;
+    // Marked rather than filed: Renderer::update may run M2Renderer::update on
+    // frameWorkers() while another caller updates an instance.
+    if (!inst.inNearSet) nearSetDirty_.store(true, std::memory_order_relaxed);
     // The shadow list is read on this thread alone, so it can be filed there.
     const auto idx = static_cast<size_t>(&inst - instances.data());
     if (idx < shadowNearCount_ &&
@@ -71,7 +72,8 @@ void M2Renderer::refreshNearSet(const glm::vec3& camPos) {
     // built for more than it needs and again only once that has been used up.
     const float baseDist = std::max(smoothedRenderDist_, std::sqrt(cachedMaxRenderDistSq_));
     const glm::vec3 gone = camPos - nearSetCenter_;
-    if (!nearSetDirty_ && glm::dot(gone, gone) <= kNearSetSlack * kNearSetSlack &&
+    if (!nearSetDirty_.load(std::memory_order_relaxed) &&
+        glm::dot(gone, gone) <= kNearSetSlack * kNearSetSlack &&
         baseDist <= nearSetBaseDist_ && baseDist > nearSetBaseDist_ * 0.5f &&
         nearSetViewDist_ == cappedViewDistance() &&
         nearSetGroundDist_ == groundDetailMaxDistance_) {
@@ -85,7 +87,7 @@ void M2Renderer::rebuildNearSet(const glm::vec3& camPos) {
     nearSetCenter_ = camPos;
     nearSetViewDist_ = cappedViewDistance();
     nearSetGroundDist_ = groundDetailMaxDistance_;
-    nearSetDirty_ = false;
+    nearSetDirty_.store(false, std::memory_order_relaxed);
     nearSetAdded_ = 0;
 
     clearKindIndices();

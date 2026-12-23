@@ -433,7 +433,7 @@ void M2Renderer::clearInstances() {
     for (auto& ids : cullSubmittedIds_) ids.clear();
     for (auto& ids : cullReadableIds_) ids.clear();
     clearKindIndices();
-    nearSetDirty_ = true;
+    nearSetDirty_.store(true, std::memory_order_relaxed);
     ++nearSetGeneration_;
     smokeParticles.clear();
     smokeEmitAccum = 0.0f;
@@ -491,7 +491,7 @@ void M2Renderer::rebuildSpatialIndex() {
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
     instanceIndexById.reserve(instances.size());
-    nearSetDirty_ = true;
+    nearSetDirty_.store(true, std::memory_order_relaxed);
     ++nearSetGeneration_;
 
     for (size_t i = 0; i < instances.size(); i++) {
