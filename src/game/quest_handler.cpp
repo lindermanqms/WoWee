@@ -2041,10 +2041,15 @@ void QuestHandler::applyQuestStateFromFields(const FlatFieldMap& fields) {
         auto idIt = fields.find(idField);
         if (idIt == fields.end()) continue;
         uint32_t questId = idIt->second;
+        const bool newInSlot = questId != seenQuestSlots_[slot];
+        seenQuestSlots_[slot] = questId;
         if (questId == 0) continue;
 
-        // Add quest to local log only if we have a pending accept for it
-        if (!hasQuestInLog(questId) && pendingQuestAcceptTimeouts_.count(questId) != 0) {
+        // Ours by asking, or put in the slot by the server: a quest shared by
+        // the group, started by an item or an area. One that merely sits there
+        // may be on its way out, abandoned here and not cleared there yet.
+        if (!hasQuestInLog(questId) &&
+            (newInSlot || pendingQuestAcceptTimeouts_.count(questId) != 0)) {
             addQuestToLocalLogIfMissing(questId, "Quest #" + std::to_string(questId), "");
             requestQuestQuery(questId, false);
             // Re-query quest giver status for the NPC that gave us this quest

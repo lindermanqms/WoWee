@@ -326,6 +326,8 @@ private:
 
     std::unordered_map<uint32_t, float> pendingQuestAcceptTimeouts_;
     std::unordered_map<uint32_t, uint64_t> pendingQuestAcceptNpcGuids_;
+    /// Quest id last seen in each of the log's slots on the server.
+    std::array<uint32_t, 25> seenQuestSlots_{};
     bool questOfferRewardOpen_ = false;
     QuestOfferRewardData currentQuestOfferReward_;
 
