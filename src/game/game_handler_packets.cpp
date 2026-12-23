@@ -362,7 +362,7 @@ void GameHandler::registerCoreOpcodes() {
     dispatchTable_[Opcode::SMSG_TITLE_EARNED] = [this](network::Packet& packet) {
         if (!packet.hasRemaining(8)) return;
         uint32_t titleBit = packet.readUInt32();
-        uint32_t isLost   = packet.readUInt32();
+        const bool isLost = packet.readUInt32() == 0;  // one for earned
         loadTitleNameCache();
         std::string titleStr;
         auto tit = titleNameCache_.find(titleBit);
