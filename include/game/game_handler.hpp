@@ -3480,6 +3480,7 @@ public:
      * Called by Application when the expansion profile changes.
      */
     void resetDbcCaches();
+    [[nodiscard]] uint64_t dbcCacheEpoch() const { return dbcCacheEpoch_; }
 
     // ═══════════════════════════════════════════════════════════════════
     //  Domain handler access - public accessors for friend-class elimination
@@ -4769,6 +4770,7 @@ private:
     mutable std::unordered_map<uint32_t, SpellNameEntry> spellNameCache_;
     mutable std::unordered_map<uint32_t, std::string> spellDescriptionVariables_;
     mutable bool spellNameCacheLoaded_ = false;
+    uint64_t dbcCacheEpoch_ = 0;
 
     // Title cache: maps titleBit → title string (lazy-loaded from CharTitles.dbc)
     // The strings use "%s" as a player-name placeholder (e.g. "Commander %s", "%s the Explorer").

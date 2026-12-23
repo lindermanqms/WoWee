@@ -376,26 +376,27 @@ static int lua_UnitAura(lua_State* L, bool wantBuff) {
         }
         if (ownOnly && aura.casterGuid != gh->getPlayerGuid()) continue;
         if (!gh->isAuraShown(aura.spellId)) continue;
-        if (!wantedName.empty() && gh->getSpellName(aura.spellId) != wantedName) continue;
+        const std::string& name = gh->getSpellName(aura.spellId);
+        if (name.empty()) {
+            // An aura this client's Spell.dbc has no row for must not be
+            // returned as "Unknown", and returning nil mid-list would break
+            // `for i = 1, 40 do if not UnitBuff(u, i) then break end end`.
+            // Skip it so subsequent valid auras keep contiguous indices.
+            static std::set<uint32_t> saidNoName;
+            if (saidNoName.insert(aura.spellId).second) {
+                LOG_WARNING("Aura spell ", aura.spellId, " on ", uidStr,
+                            " has no Spell.dbc row, so it is skipped (",
+                            (aura.flags & 0x80) ? "debuff" : "buff",
+                            ", flags 0x", std::hex, static_cast<int>(aura.flags), std::dec,
+                            ", caster 0x", std::hex, aura.casterGuid, std::dec, ")");
+            }
+            continue;
+        }
+        if (!wantedName.empty() && name != wantedName) continue;
         found++;
         if (found == index) {
             // Return: name, rank, icon, count, debuffType, duration, expirationTime, ...spellId
-            std::string name = gh->getSpellName(aura.spellId);
-            if (name.empty()) {
-                // An aura this client's Spell.dbc has no row for draws as
-                // "Unknown" with no icon, and nothing said which one it was.
-                // A realm's own spells are the usual cause - a server can put
-                // any id on a unit, and only a patched client knows its name.
-                static std::set<uint32_t> saidNoName;
-                if (saidNoName.insert(aura.spellId).second) {
-                    LOG_WARNING("Aura spell ", aura.spellId, " on ", uidStr,
-                                " has no Spell.dbc row, so it shows as 'Unknown' with no "
-                                "icon (", (aura.flags & 0x80) ? "debuff" : "buff",
-                                ", flags 0x", std::hex, static_cast<int>(aura.flags), std::dec,
-                                ", caster 0x", std::hex, aura.casterGuid, std::dec, ")");
-                }
-            }
-            lua_pushstring(L, name.empty() ? "Unknown" : name.c_str()); // name
+            lua_pushstring(L, name.c_str()); // name
             lua_pushstring(L, "");           // rank
             std::string iconPath = gh->getSpellIconPath(aura.spellId);
             if (!iconPath.empty()) lua_pushstring(L, iconPath.c_str());
@@ -621,7 +622,7 @@ static int lua_UnitCastInfo(lua_State* L, bool wantChannel) {
         interruptible = state->interruptible;
     }
 
-    if (!isCasting) { return luaReturnNil(L); }
+    if (!isCasting || spellId == 0) { return luaReturnNil(L); }
 
     // UnitCastingInfo: only returns for non-channel casts
     // UnitChannelInfo: only returns for channels
@@ -629,6 +630,15 @@ static int lua_UnitCastInfo(lua_State* L, bool wantChannel) {
 
     // Spell name + icon
     const std::string& name = gh->getSpellName(spellId);
+    if (name.empty()) {
+        static std::set<uint32_t> saidNoCastName;
+        if (saidNoCastName.insert(spellId).second) {
+            LOG_WARNING("Cast spell ", spellId, " on ", uidStr,
+                        " has no Spell.dbc row; returning nil from ",
+                        wantChannel ? "UnitChannelInfo" : "UnitCastingInfo");
+        }
+        return luaReturnNil(L);
+    }
     std::string iconPath = gh->getSpellIconPath(spellId);
 
     // Time values in milliseconds (WoW API convention)
@@ -646,7 +656,7 @@ static int lua_UnitCastInfo(lua_State* L, bool wantChannel) {
     // icon path as the bar's text, a timestamp as the texture, and a boolean as
     // endTime - then computed (endTime - startTime) and raised, which is why no
     // cast bar was ever drawn rather than a wrong one.
-    lua_pushstring(L, name.empty() ? "Unknown" : name.c_str()); // name
+    lua_pushstring(L, name.c_str());                             // name
     const std::string& rank = gh->getSpellRank(spellId);
     lua_pushstring(L, rank.c_str());                             // nameSubtext
     // What the bar is labelled with, which is the third value and not the
@@ -657,9 +667,9 @@ static int lua_UnitCastInfo(lua_State* L, bool wantChannel) {
     // The spell's own name, because that is what this is for every spell. It
     // differs only for a trade skill, where the real client puts the item
     // being made here, and this client has no such cast in flight to name.
-    lua_pushstring(L, name.empty() ? "Unknown" : name.c_str()); // text
+    lua_pushstring(L, name.c_str());                             // text
     if (!iconPath.empty()) lua_pushstring(L, iconPath.c_str());
-    else lua_pushstring(L, "Interface\\Icons\\INV_Misc_QuestionMark");  // texture
+    else lua_pushnil(L);                                         // texture
     lua_pushnumber(L, startTimeMs);                              // startTime (ms)
     lua_pushnumber(L, endTimeMs);                                // endTime (ms)
     lua_pushboolean(L, gh->isProfessionSpell(spellId) ? 1 : 0); // isTradeSkill
@@ -812,8 +822,9 @@ static int lua_GetSpellBookItemName(lua_State* L) {
         if (idx <= static_cast<int>(tab.spellIds.size())) {
             uint32_t spellId = tab.spellIds[idx - 1];
             const std::string& name = gh->getSpellName(spellId);
+            if (name.empty()) { return luaReturnNil(L); }
             const std::string& rank = gh->getSpellRank(spellId);
-            lua_pushstring(L, name.empty() ? "Unknown" : name.c_str());
+            lua_pushstring(L, name.c_str());
             lua_pushstring(L, rank.c_str()); // subName/rank
             return 2;
         }
@@ -842,8 +853,9 @@ static int lua_GetSpellName(lua_State* L) {
     const uint32_t id = spellIdForCall(L, gh);
     if (id == 0) { return luaReturnNil(L); }
     const std::string& name = gh->getSpellName(id);
+    if (name.empty()) { return luaReturnNil(L); }
     const std::string& rank = gh->getSpellRank(id);
-    lua_pushstring(L, name.empty() ? "Unknown" : name.c_str());
+    lua_pushstring(L, name.c_str());
     lua_pushstring(L, rank.c_str());
     return 2;
 }
