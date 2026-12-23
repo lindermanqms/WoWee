@@ -4346,132 +4346,12 @@ int lua_Frame_SetNormalFontObject(lua_State* L) {
     return 0;
 }
 
-/// Attach the shared region methods to the table on top of the stack.
+/// Attach the shared region metatable to the table on top of the stack.
+///
+/// Methods live only on the per-kind __index table (matching the 3.3.5a client),
+/// so hooks installed on getmetatable(texture).__index or
+/// getmetatable(fontString).__index intercept calls on every region of that kind.
 void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
-    auto set = [&](const char* name, lua_CFunction fn) {
-        lua_pushcfunction(L, fn);
-        lua_setfield(L, -2, name);
-    };
-    set("GetName", lua_Region_GetName);
-    // The frame the region was created on. Without this the name falls through
-    // to the shared widget no-op - GetParent is in __WoweeWidgetMethods - so
-    // every texture and font string in the interface answered nil for it, and
-    // the region's own __parent, which CreateTexture writes, was never read.
-    // A region's parent can be changed as well as read. Both halves of the
-    // pair were missing and for the same reason: SetParent is a name in
-    // __WoweeWidgetMethods, so on a texture it fell to the shared no-op and
-    // did nothing at all.
-    //
-    // PlayerTalentFrameActiveSpecTabHighlight is a Texture and the talent
-    // frame moves it between the two spec tabs by reparenting it, so the
-    // highlight stayed wherever it was first put.
-    set("SetParent", lua_Region_SetParent);
-    // A region has a centre like any other measured thing, and the frame
-    // table has answered this since it was written.
-    set("GetCenter", lua_Region_GetCenter);
-    set("GetParent", lua_Region_GetParent);
-    set("SetPoint", lua_Region_SetPoint);
-    set("ClearAllPoints", lua_Region_ClearAllPoints);
-    set("SetAllPoints", lua_Region_SetAllPoints);
-    set("SetSize", lua_Region_SetSize);
-    set("SetWidth", lua_Region_SetWidth);
-    set("SetHeight", lua_Region_SetHeight);
-    set("GetWidth", lua_Region_GetWidth);
-    set("GetSize", lua_Region_GetSize);
-    set("GetTextWidth", lua_Region_GetTextWidth);
-    set("GetStringWidth", lua_Region_GetTextWidth);
-    set("GetTextHeight", lua_Region_GetTextHeight);
-    set("GetStringHeight", lua_Region_GetTextHeight);
-    set("GetFieldSize", lua_Region_GetFieldSize);
-    set("GetHeight", lua_Region_GetHeight);
-    set("GetLeft", lua_Region_GetLeft);
-    set("GetRight", lua_Region_GetRight);
-    set("GetBottom", lua_Region_GetBottom);
-    set("GetTop", lua_Region_GetTop);
-    set("GetRect", lua_Region_GetRect);
-    set("GetPoint", lua_Region_GetPoint);
-    set("GetObjectType", lua_Region_GetObjectType);
-    set("IsObjectType", lua_Region_IsObjectType);
-    set("GetNumPoints", lua_Region_GetNumPoints);
-    // A region may animate itself - the achievement banner's glow and shine
-    // are textures with an animIn of their own. These live on the frame
-    // metatable as Lua functions; a region keeps its methods on itself, so
-    // they are copied off the globals the animation bootstrap published. Absent
-    // before the bootstrap has run, which is only true of regions built during
-    // engine start-up, and those declare no animations.
-    for (const char* name : {"CreateAnimationGroup", "StopAnimating"}) {
-        lua_getglobal(L, (std::string("__Wowee") +
-                          (std::strcmp(name, "StopAnimating") == 0
-                               ? "StopAnimating"
-                               : "CreateAnimationGroup")).c_str());
-        if (lua_isfunction(L, -1)) lua_setfield(L, -2, name);
-        else                       lua_pop(L, 1);
-    }
-    set("GetScale", lua_Region_GetScale);
-    set("SetScale", lua_Region_SetScale);
-    set("GetEffectiveScale", lua_Region_GetEffectiveScale);
-    set("Show", lua_Region_Show);
-    set("Hide", lua_Region_Hide);
-    set("IsShown", lua_Region_IsShown);
-    set("IsVisible", lua_Region_IsVisible);
-    set("SetAlpha", lua_Region_SetAlpha);
-    set("GetAlpha", lua_Region_GetAlpha);
-    set("SetVertexColor", lua_Region_SetVertexColor);
-    set("GetVertexColor", lua_Region_GetVertexColor);
-    set("GetFontObject", lua_FontString_GetFontObject);
-    set("SetDrawLayer", lua_Region_SetDrawLayer);
-    set("GetDrawLayer", lua_Region_GetDrawLayer);
-    if (isTexture) {
-        set("SetTexture", lua_Texture_SetTexture);
-        set("GetTexture", lua_Texture_GetTexture);
-        set("SetTexCoord", lua_Texture_SetTexCoord);
-        set("SetBlendMode", lua_Texture_SetBlendMode);
-        set("GetBlendMode", lua_Texture_GetBlendMode);
-    }
-    if (isFontString) {
-        set("GetFont", lua_FontString_GetFont);
-        set("SetFont", lua_FontString_SetFont);
-        set("SetTextHeight", lua_FontString_SetTextHeight);
-        set("GetTextColor", lua_FontString_GetTextColor);
-        set("SetText", lua_FontString_SetText);
-        set("SetFormattedText", lua_FontString_SetFormattedText);
-        set("GetText", lua_FontString_GetText);
-        set("SetJustifyH", lua_FontString_SetJustifyH);
-        set("SetJustifyV", lua_FontString_SetJustifyV);
-        set("GetJustifyH", lua_FontString_GetJustifyH);
-        set("GetJustifyV", lua_FontString_GetJustifyV);
-        set("SetTextColor", lua_FontString_SetTextColor);
-        set("SetFont", lua_FontString_SetFont);
-        set("GetFont", lua_FontString_GetFont);
-        set("GetSpacing", lua_FontString_GetSpacing);
-        set("SetSpacing", lua_FontString_SetSpacing);
-        set("SetFontObject", lua_FontString_SetFontObject);
-        set("SetShadowOffset", lua_FontString_SetShadowOffset);
-        set("SetShadowColor", lua_FontString_SetShadowColor);
-        set("GetShadowOffset", lua_FontString_GetShadowOffset);
-        set("GetShadowColor", lua_FontString_GetShadowColor);
-        // How a long line breaks, which is a font string's own question and
-        // was answerable only through the frame metatable. A region keeps its
-        // methods on itself, so a string made by CreateFontString - which is
-        // most of them outside the XML - had none of these and raised on the
-        // first call: Bagnon's options panel sets SetNonSpaceWrap on its
-        // description text and took the whole panel down with it.
-        set("SetWordWrap", lua_FontString_SetWordWrap);
-        set("CanWordWrap", lua_FontString_CanWordWrap);
-        set("SetNonSpaceWrap", lua_FontString_SetNonSpaceWrap);
-    }
-    // Anything still unimplemented stays a no-op rather than an error, which is
-    // what keeps a large addon running while the surface is filled in.
-    // The same enumerated set the frame metatable uses, and for the same
-    // reason: a region carries data fields beside its methods, and answering
-    // both with a no-op makes a field that was never set look present.
-    // Built once and shared. This used to compile a fresh chunk for every
-    // region created, which over a FrameXML load is thousands of compiles of
-    // the same three lines.
-    //
-    // One per kind, with a table for __index holding that kind's methods:
-    // addons add their own through getmetatable(texture).__index, and call the
-    // originals through it, exactly as they do with a frame's.
     const char* kindKey = isTexture ? "wowee_texture_mt"
                         : isFontString ? "wowee_fontstring_mt" : "wowee_region_mt";
     lua_getfield(L, LUA_REGISTRYINDEX, kindKey);
@@ -4484,20 +4364,102 @@ void installRegionMethods(lua_State* L, bool isTexture, bool isFontString) {
             "  if type(k)=='string' and known[k] and rawget(__WoweeFrameMT, k) == nil then return function() end end "
             "end }) }");
         lua_getfield(L, -1, "__index");
-        lua_pushnil(L);
-        while (lua_next(L, -4) != 0) {
-            if (lua_isfunction(L, -1)) {
-                lua_pushvalue(L, -2);
-                lua_insert(L, -2);
-                lua_rawset(L, -4);
-            } else {
-                lua_pop(L, 1);
-            }
+        auto set = [&](const char* name, lua_CFunction fn) {
+            lua_pushcfunction(L, fn);
+            lua_setfield(L, -2, name);
+        };
+        set("GetName", lua_Region_GetName);
+        set("SetParent", lua_Region_SetParent);
+        set("GetCenter", lua_Region_GetCenter);
+        set("GetParent", lua_Region_GetParent);
+        set("SetPoint", lua_Region_SetPoint);
+        set("ClearAllPoints", lua_Region_ClearAllPoints);
+        set("SetAllPoints", lua_Region_SetAllPoints);
+        set("SetSize", lua_Region_SetSize);
+        set("SetWidth", lua_Region_SetWidth);
+        set("SetHeight", lua_Region_SetHeight);
+        set("GetWidth", lua_Region_GetWidth);
+        set("GetSize", lua_Region_GetSize);
+        set("GetTextWidth", lua_Region_GetTextWidth);
+        set("GetStringWidth", lua_Region_GetTextWidth);
+        set("GetTextHeight", lua_Region_GetTextHeight);
+        set("GetStringHeight", lua_Region_GetTextHeight);
+        set("GetFieldSize", lua_Region_GetFieldSize);
+        set("GetHeight", lua_Region_GetHeight);
+        set("GetLeft", lua_Region_GetLeft);
+        set("GetRight", lua_Region_GetRight);
+        set("GetBottom", lua_Region_GetBottom);
+        set("GetTop", lua_Region_GetTop);
+        set("GetRect", lua_Region_GetRect);
+        set("GetPoint", lua_Region_GetPoint);
+        set("GetObjectType", lua_Region_GetObjectType);
+        set("IsObjectType", lua_Region_IsObjectType);
+        set("GetNumPoints", lua_Region_GetNumPoints);
+        set("GetScale", lua_Region_GetScale);
+        set("SetScale", lua_Region_SetScale);
+        set("GetEffectiveScale", lua_Region_GetEffectiveScale);
+        set("Show", lua_Region_Show);
+        set("Hide", lua_Region_Hide);
+        set("IsShown", lua_Region_IsShown);
+        set("IsVisible", lua_Region_IsVisible);
+        set("SetAlpha", lua_Region_SetAlpha);
+        set("GetAlpha", lua_Region_GetAlpha);
+        set("SetVertexColor", lua_Region_SetVertexColor);
+        set("GetVertexColor", lua_Region_GetVertexColor);
+        set("GetFontObject", lua_FontString_GetFontObject);
+        set("SetDrawLayer", lua_Region_SetDrawLayer);
+        set("GetDrawLayer", lua_Region_GetDrawLayer);
+        if (isTexture) {
+            set("SetTexture", lua_Texture_SetTexture);
+            set("GetTexture", lua_Texture_GetTexture);
+            set("SetTexCoord", lua_Texture_SetTexCoord);
+            set("SetBlendMode", lua_Texture_SetBlendMode);
+            set("GetBlendMode", lua_Texture_GetBlendMode);
         }
-        lua_pop(L, 1);
+        if (isFontString) {
+            set("GetFont", lua_FontString_GetFont);
+            set("SetFont", lua_FontString_SetFont);
+            set("SetTextHeight", lua_FontString_SetTextHeight);
+            set("GetTextColor", lua_FontString_GetTextColor);
+            set("SetText", lua_FontString_SetText);
+            set("SetFormattedText", lua_FontString_SetFormattedText);
+            set("GetText", lua_FontString_GetText);
+            set("SetJustifyH", lua_FontString_SetJustifyH);
+            set("SetJustifyV", lua_FontString_SetJustifyV);
+            set("GetJustifyH", lua_FontString_GetJustifyH);
+            set("GetJustifyV", lua_FontString_GetJustifyV);
+            set("SetTextColor", lua_FontString_SetTextColor);
+            set("SetFontObject", lua_FontString_SetFontObject);
+            set("SetShadowOffset", lua_FontString_SetShadowOffset);
+            set("SetShadowColor", lua_FontString_SetShadowColor);
+            set("GetShadowOffset", lua_FontString_GetShadowOffset);
+            set("GetShadowColor", lua_FontString_GetShadowColor);
+            set("SetWordWrap", lua_FontString_SetWordWrap);
+            set("CanWordWrap", lua_FontString_CanWordWrap);
+            set("SetNonSpaceWrap", lua_FontString_SetNonSpaceWrap);
+        }
+        lua_pop(L, 1);  // pop __index table
         lua_pushvalue(L, -1);
         lua_setfield(L, LUA_REGISTRYINDEX, kindKey);
     }
+    // Animation helpers are installed by the Lua bootstrap, which may run after
+    // early regions were created. Use rawget so the no-op fallback does not
+    // masquerade as the real function before the bootstrap publishes them.
+    lua_getfield(L, -1, "__index");
+    for (const char* name : {"CreateAnimationGroup", "StopAnimating"}) {
+        lua_pushstring(L, name);
+        lua_rawget(L, -2);
+        const bool missing = !lua_isfunction(L, -1);
+        lua_pop(L, 1);
+        if (!missing) continue;
+        lua_getglobal(L, (std::string("__Wowee") +
+                          (std::strcmp(name, "StopAnimating") == 0
+                               ? "StopAnimating"
+                               : "CreateAnimationGroup")).c_str());
+        if (lua_isfunction(L, -1)) lua_setfield(L, -2, name);
+        else                       lua_pop(L, 1);
+    }
+    lua_pop(L, 1);  // pop __index table
     lua_setmetatable(L, -2);
 }
 
