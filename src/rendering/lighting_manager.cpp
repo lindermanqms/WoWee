@@ -1,5 +1,6 @@
 #include "core/local_time.hpp"
 #include "rendering/lighting_manager.hpp"
+#include "rendering/sun_direction.hpp"
 #include "rendering/light_coords.hpp"
 #include "rendering/light_band_block.hpp"
 #include "rendering/light_headroom.hpp"
@@ -444,13 +445,7 @@ void LightingManager::update(const glm::vec3& playerPos, uint32_t mapId, uint32_
         // No light volume, use fallback with time-based animation
         newParams = fallbackParams_;
 
-        // Animate sun direction
-        float angle = timeOfDay_ * glm::two_pi<float>();
-        newParams.directionalDir = glm::normalize(glm::vec3(
-            std::sin(angle) * 0.6f,
-            -0.6f + std::cos(angle) * 0.4f,
-            std::cos(angle) * 0.6f
-        ));
+        newParams.directionalDir = sunlightDirection(timeOfDay_);
 
         // Time-of-day color adjustments
         if (timeOfDay_ < 0.25f || timeOfDay_ > 0.75f) {
@@ -578,6 +573,7 @@ void LightingManager::update(const glm::vec3& playerPos, uint32_t mapId, uint32_
     currentParams_.cloudDensity = glm::mix(currentParams_.cloudDensity, newParams.cloudDensity, blendFactor);
     currentParams_.horizonGlow = glm::mix(currentParams_.horizonGlow, newParams.horizonGlow, blendFactor);
     currentParams_.directionalDir = glm::normalize(glm::mix(currentParams_.directionalDir, newParams.directionalDir, blendFactor));
+    currentParams_.discDir = sunDiscDirection(visualDayFraction);
 }
 
 std::vector<LightingManager::WeightedVolume> LightingManager::findLightVolumes(const glm::vec3& playerPos, uint32_t mapId) const {
@@ -595,7 +591,15 @@ std::vector<LightingManager::WeightedVolume> LightingManager::findLightVolumes(c
     std::vector<WeightedVolume> weighted;
     weighted.reserve(volumes.size());
 
+    // The one with no reach is the map's own light: whatever the zones leave
+    // uncovered is lit by it. Elwynn is lit by nothing else.
+    const LightVolume* mapDefault = nullptr;
+
     for (const auto& volume : volumes) {
+        if (volume.outerRadius <= 0.0f) {
+            if (!mapDefault) mapDefault = &volume;
+            continue;
+        }
         glm::vec3 toPlayer = playerPos - volume.position;
         float distSq = glm::dot(toPlayer, toPlayer);
 
@@ -616,7 +620,7 @@ std::vector<LightingManager::WeightedVolume> LightingManager::findLightVolumes(c
         }
     }
 
-    if (weighted.empty()) {
+    if (weighted.empty() && !mapDefault) {
         return {};
     }
 
@@ -642,10 +646,12 @@ std::vector<LightingManager::WeightedVolume> LightingManager::findLightVolumes(c
     for (size_t i = 0; i < blended; ++i) {
         totalWeight += weighted[i].weight;
     }
-    if (totalWeight > 0.0f) {
+    if (totalWeight >= 1.0f || !mapDefault || blended == MAX_BLEND_VOLUMES) {
         for (size_t i = 0; i < blended; ++i) {
             weighted[i].weight /= totalWeight;
         }
+    } else {
+        weighted.push_back({.volume = mapDefault, .weight = 1.0f - totalWeight});
     }
 
     // Which volumes this map turned out to have around the player, once.
@@ -727,12 +733,8 @@ LightingParams LightingManager::sampleLightParams(const LightParamsProfile* prof
     }
 
     // Compute sun direction from time
-    float angle = (timeHalfMinutes / static_cast<float>(kHalfMinutesPerDay)) * glm::two_pi<float>();
-    params.directionalDir = glm::normalize(glm::vec3(
-        std::sin(angle) * 0.6f,
-        -0.6f + std::cos(angle) * 0.4f,
-        std::cos(angle) * 0.6f
-    ));
+    params.directionalDir = sunlightDirection(
+        timeHalfMinutes / static_cast<float>(kHalfMinutesPerDay));
 
     return params;
 }

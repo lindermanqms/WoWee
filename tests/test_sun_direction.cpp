@@ -75,3 +75,15 @@ TEST_CASE("the sun lands on screen where it is in the sky", "[sky][sun]") {
     // Behind the camera it has no place on screen at all.
     CHECK_FALSE(sunScreenPosition(view, proj, -forward).inFront);
 }
+
+TEST_CASE("sunlight comes from above at every hour, from one side", "[sun_direction]") {
+    using Catch::Matchers::WithinAbs;
+    for (int hour = 0; hour < 24; ++hour) {
+        const glm::vec3 dir = wowee::rendering::sunlightDirection(hour / 24.0f);
+        CHECK(dir.z < -0.34f);
+        CHECK_THAT(dir.x, WithinAbs(dir.y, 1e-5));
+        CHECK_THAT(glm::length(dir), WithinAbs(1.0, 1e-5));
+    }
+    CHECK_THAT(wowee::rendering::sunlightDirection(0.5f).z, WithinAbs(-0.6018, 1e-3));
+    CHECK_THAT(wowee::rendering::sunlightDirection(0.75f).z, WithinAbs(-0.3420, 1e-3));
+}

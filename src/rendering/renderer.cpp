@@ -1914,7 +1914,7 @@ float Renderer::sampleSunOcclusion() const {
 
     // The same direction the flare itself is drawn around, from the same rule.
     const glm::vec3 sunDir = lightingManager
-        ? sunDirectionFromLightDir(lightingManager->getLightingParams().directionalDir)
+        ? sunDirectionFromLightDir(lightingManager->getLightingParams().discDir)
         : glm::vec3(0.0f, 0.0f, -1.0f);
     // Below the horizon there is nothing to be occluded by, and nothing to
     // flare either - the time-of-day gate in LensFlare covers the same ground.
@@ -4411,7 +4411,7 @@ void Renderer::renderReflectionPass() {
                 : (reflSkybox ? reflSkybox->getTimeOfDay() : 12.0f);
             if (lightingManager) {
                 const auto& lp = lightingManager->getLightingParams();
-                skyParams.directionalDir = lp.directionalDir;
+                skyParams.directionalDir = lp.discDir;
                 skyParams.sunColor = lp.diffuseColor;
                 skyParams.skyTopColor = lp.skyTopColor;
                 skyParams.skyMiddleColor = lp.skyMiddleColor;
@@ -4763,7 +4763,7 @@ void Renderer::recordSunShafts() {
         !(passAblation_ && passAblation_->skip(AblationPass::SunShafts))) {
         const auto& lp = lightingManager->getLightingParams();
         // The sun the lens flare draws around, from the same rule.
-        const glm::vec3 sunDir = sunDirectionFromLightDir(lp.directionalDir);
+        const glm::vec3 sunDir = sunDirectionFromLightDir(lp.discDir);
         const SunOnScreen sun = sunScreenPosition(camera->getViewMatrix(),
                                                   camera->getProjectionMatrix(), sunDir);
         if (sun.inFront) {

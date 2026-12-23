@@ -20,7 +20,8 @@ namespace rendering {
 struct LightingParams {
     glm::vec3 ambientColor{0.4f, 0.4f, 0.5f};      // Fill lighting
     glm::vec3 diffuseColor{1.0f, 0.95f, 0.8f};     // Directional sun color
-    glm::vec3 directionalDir{0.0f, -1.0f, 0.5f};   // Sun direction (normalized)
+    glm::vec3 directionalDir{0.0f, -1.0f, 0.5f};   // Way the sunlight travels (normalized)
+    glm::vec3 discDir{0.0f, -1.0f, -0.6f};         // The same from the disc in the sky
 
     glm::vec3 fogColor{0.5f, 0.6f, 0.7f};          // Fog color
     float fogStart = 100.0f;                        // Fog start distance

@@ -13,7 +13,9 @@
 /// climbing the sky and let it through unweakened. The sun shafts ask too now,
 /// and would have streamed from the same invented sun.
 
+#include <cmath>
 #include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
 
 namespace wowee::rendering {
 
@@ -26,6 +28,29 @@ inline glm::vec3 sunDirectionFromLightDir(const glm::vec3& directionalDir) {
     const float lenSq = glm::dot(directionalDir, directionalDir);
     if (lenSq < 1e-8f) return glm::vec3(0.0f, 0.0f, 1.0f);
     return -directionalDir * glm::inversesqrt(lenSq);
+}
+
+/// The way the sun's light travels at a fraction of the day, as the original
+/// has it. It is not the way from the disc in the sky: the azimuth never moves
+/// and the height only sways between 20 and 37 degrees, day and night, so the
+/// ground is never lit from under it. The angles are the client's own, 3.3.5a
+/// Wow.exe at file offset 0x5786f4.
+inline glm::vec3 sunlightDirection(float dayFraction) {
+    constexpr float kTheta = 3.926991f;
+    constexpr float kHigh = 2.2165682f;  // midnight and noon
+    constexpr float kLow = 1.9198623f;   // six and eighteen
+    const float quarter = glm::fract(dayFraction) * 4.0f;
+    const float fromHigh = std::abs(glm::mod(quarter + 1.0f, 2.0f) - 1.0f);
+    const float phi = glm::mix(kHigh, kLow, fromHigh);
+    return {std::sin(phi) * std::cos(kTheta), std::sin(phi) * std::sin(kTheta), std::cos(phi)};
+}
+
+/// The way from the disc drawn in the sky, which does cross it.
+inline glm::vec3 sunDiscDirection(float dayFraction) {
+    const float angle = dayFraction * glm::two_pi<float>();
+    return glm::normalize(glm::vec3(std::sin(angle) * 0.6f,
+                                    -0.6f + std::cos(angle) * 0.4f,
+                                    std::cos(angle) * 0.6f));
 }
 
 /// Where the sun falls on the screen.
