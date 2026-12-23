@@ -887,6 +887,21 @@ private:
     VkDescriptorSet instanceSet_[2] = {};
     uint32_t instanceDataCount_ = 0; // reset each frame in render()
 
+    // The shadow pass's own instances, solid casters first and foliage after
+    // them. Grown to what a frame asks for rather than capped: a caster left
+    // out is a shadow missing.
+    struct ShadowInstanceGPU {      // matches Caster in shadow.vert.glsl (std430)
+        glm::mat4 lightSpaceModel;
+        glm::vec4 sway;
+    };
+    ::VkBuffer shadowInstanceBuffer_[2] = {};
+    VmaAllocation shadowInstanceAlloc_[2] = {};
+    void* shadowInstanceMapped_[2] = {};
+    VkDescriptorSet shadowInstanceSet_[2] = {};
+    uint32_t shadowInstanceCapacity_[2] = {};
+    /// Room for `count` casters in this frame slot's buffer.
+    bool reserveShadowInstances(uint32_t frameIndex, uint32_t count);
+
     // GPU Frustum Culling via Compute Shader
     // Compute shader tests each M2 instance against frustum planes + distance, writes visibility[].
     // CPU reads back visibility to build sortedVisible_ without per-instance frustum/distance tests.

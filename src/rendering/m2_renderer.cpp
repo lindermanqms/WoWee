@@ -712,10 +712,10 @@ bool M2Renderer::initialize(VkContext* ctx, VkDescriptorSetLayout perFrameLayout
         static_assert(sizeof(M2InstanceGPU) == 96, "M2InstanceGPU must be 96 bytes (std430)");
         const VkDeviceSize instBufSize = MAX_INSTANCE_DATA * sizeof(M2InstanceGPU);
 
-        // Descriptor pool for 2 sets (double-buffered)
-        VkDescriptorPoolSize poolSize{.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2};
+        // Descriptor pool for 2 sets (double-buffered), and 2 for the shadow pass
+        VkDescriptorPoolSize poolSize{.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 4};
         VkDescriptorPoolCreateInfo poolCi{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        poolCi.maxSets = 2;
+        poolCi.maxSets = 4;
         poolCi.poolSizeCount = 1;
         poolCi.pPoolSizes = &poolSize;
         vkCreateDescriptorPool(device, &poolCi, nullptr, &instanceDescPool_);
@@ -737,6 +737,8 @@ bool M2Renderer::initialize(VkContext* ctx, VkDescriptorSetLayout perFrameLayout
             setAi.descriptorSetCount = 1;
             setAi.pSetLayouts = &instanceSetLayout_;
             vkAllocateDescriptorSets(device, &setAi, &instanceSet_[i]);
+            // Pointed at a buffer by reserveShadowInstances.
+            vkAllocateDescriptorSets(device, &setAi, &shadowInstanceSet_[i]);
 
             VkDescriptorBufferInfo bufInfo{};
             bufInfo.buffer = instanceBuffer_[i];
@@ -1201,6 +1203,10 @@ void M2Renderer::shutdown() {
         destroy(alloc, instanceBuffer_[i], instanceAlloc_[i]);
         instanceMapped_[i] = nullptr;
         instanceSet_[i] = VK_NULL_HANDLE;
+        destroy(alloc, shadowInstanceBuffer_[i], shadowInstanceAlloc_[i]);
+        shadowInstanceMapped_[i] = nullptr;
+        shadowInstanceSet_[i] = VK_NULL_HANDLE;
+        shadowInstanceCapacity_[i] = 0;
     }
     destroy(device, instanceDescPool_);
 

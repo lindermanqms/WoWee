@@ -10,12 +10,29 @@
 // normalising height against a hardcoded twenty yards at an amplitude of one,
 // so the two agreed for a tree exactly twenty yards tall and for nothing else.
 // Both sides are handed the same numbers now, from m2_sway.hpp.
+//
+// Built twice: as it stands for one caster a draw, and with INSTANCED for the
+// doodads, where every copy of a model goes in one draw and each finds its own
+// matrix and sway in a buffer. The flags and the wind are pushed either way.
 layout(push_constant) uniform Push {
     mat4 lightSpaceModel;   // light-space * model, multiplied on the CPU
     vec4 sway;              // xy world origin (phase), z reference height, w amplitude
     ivec4 flags;            // x useTexture, y alphaTest, z foliageSway
     vec4 wind;              // x windTime
 } push;
+
+#ifdef INSTANCED
+struct Caster {
+    mat4 lightSpaceModel;
+    vec4 sway;
+};
+layout(set = 1, binding = 0, std430) readonly buffer Casters {
+    Caster casters[];
+};
+#define CASTER casters[gl_InstanceIndex]
+#else
+#define CASTER push
+#endif
 
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aTexCoord;
@@ -30,10 +47,10 @@ void main() {
     // Wind vertex displacement for foliage - the same three layers, the same
     // constants and the same per-instance phase as m2.vert.glsl.
     if (push.flags.z != 0) {
-        vec2 worldRef = push.sway.xy;
-        float heightFactor = clamp(pos.z / max(push.sway.z, 0.01), 0.0, 1.0);
+        vec2 worldRef = CASTER.sway.xy;
+        float heightFactor = clamp(pos.z / max(CASTER.sway.z, 0.01), 0.0, 1.0);
         heightFactor *= heightFactor;   // quadratic - the base stays planted
-        float amp = push.sway.w * heightFactor;
+        float amp = CASTER.sway.w * heightFactor;
 
         // Layer 1: Trunk sway - slow, large amplitude
         float trunkPhase = push.wind.x * 0.8 + dot(worldRef, vec2(0.1, 0.13));
@@ -55,5 +72,5 @@ void main() {
     }
 
     TexCoord = aTexCoord;
-    gl_Position = push.lightSpaceModel * pos;
+    gl_Position = CASTER.lightSpaceModel * pos;
 }

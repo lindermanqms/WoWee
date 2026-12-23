@@ -2314,13 +2314,13 @@ bool M2Renderer::initializeShadow(VkRenderPass shadowRenderPass) {
         }
     }
 
-    // Create shadow pipeline layout: set 1 = shadowParams_.layout, push constants = 128 bytes
+    // Set 0 = shadowParams_.layout, set 1 = the casters, push constants = 128 bytes
     VkPushConstantRange pc{};
     // The fragment stage reads the alpha-test flags out of the same block.
     pc.stageFlags = kSharedShadowPushStages;
     pc.offset = 0;
     pc.size = sizeof(ShadowPush);  // one combined matrix, plus the sway slot
-    shadowPipelineLayout_ = createPipelineLayout(device, {shadowParams_.layout}, {pc});
+    shadowPipelineLayout_ = createPipelineLayout(device, {shadowParams_.layout, instanceSetLayout_}, {pc});
     if (!shadowPipelineLayout_) {
         LOG_ERROR("M2Renderer: failed to create shadow pipeline layout");
         return false;
@@ -2328,7 +2328,7 @@ bool M2Renderer::initializeShadow(VkRenderPass shadowRenderPass) {
 
     // Load shadow shaders
     VkShaderModule vertShader, fragShader;
-    if (!vertShader.loadFromFile(device, "assets/shaders/shadow.vert.spv")) {
+    if (!vertShader.loadFromFile(device, "assets/shaders/shadow_instanced.vert.spv")) {
         LOG_ERROR("M2Renderer: failed to load shadow vertex shader");
         return false;
     }
@@ -2368,6 +2368,44 @@ bool M2Renderer::initializeShadow(VkRenderPass shadowRenderPass) {
         return false;
     }
     LOG_INFO("M2Renderer shadow pipeline initialized");
+    return true;
+}
+
+bool M2Renderer::reserveShadowInstances(uint32_t frameIndex, uint32_t count) {
+    if (count <= shadowInstanceCapacity_[frameIndex]) return true;
+    if (!shadowInstanceSet_[frameIndex]) return false;
+
+    // beginFrame waited for this slot's fence, so nothing still reads the
+    // buffer it had, nor the set that named it.
+    destroy(vkCtx_->getAllocator(), shadowInstanceBuffer_[frameIndex], shadowInstanceAlloc_[frameIndex]);
+    shadowInstanceMapped_[frameIndex] = nullptr;
+    shadowInstanceCapacity_[frameIndex] = 0;
+
+    const uint32_t capacity = std::max(4096u, count + count / 2);
+    VkBufferCreateInfo bci{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = capacity * sizeof(ShadowInstanceGPU);
+    bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    VmaAllocationCreateInfo aci{};
+    aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+    aci.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo allocInfo{};
+    if (vmaCreateBuffer(vkCtx_->getAllocator(), &bci, &aci, &shadowInstanceBuffer_[frameIndex],
+                        &shadowInstanceAlloc_[frameIndex], &allocInfo) != VK_SUCCESS) {
+        LOG_ERROR("M2Renderer: no room for ", capacity, " shadow casters");
+        return false;
+    }
+    shadowInstanceMapped_[frameIndex] = allocInfo.pMappedData;
+    shadowInstanceCapacity_[frameIndex] = capacity;
+
+    VkDescriptorBufferInfo bufInfo{};
+    bufInfo.buffer = shadowInstanceBuffer_[frameIndex];
+    bufInfo.range = VK_WHOLE_SIZE;
+    VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = shadowInstanceSet_[frameIndex];
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &bufInfo;
+    vkUpdateDescriptorSets(vkCtx_->getDevice(), 1, &write, 0, nullptr);
     return true;
 }
 
@@ -2475,6 +2513,11 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
         std::sort(bucket.begin(), bucket.end());
     }
 
+    const auto solidCount = static_cast<uint32_t>(shadowCasters_[0].size());
+    const auto foliageCount = static_cast<uint32_t>(shadowCasters_[1].size());
+    if (!reserveShadowInstances(frameIdx, solidCount + foliageCount)) return;
+    auto* const gpuCasters = static_cast<ShadowInstanceGPU*>(shadowInstanceMapped_[frameIdx]);
+
     // Helper lambda to draw instances with a given foliageSway setting
     auto drawPass = [&](VkCommandBuffer cmd, bool foliagePass) {
         // What this pass is, carried with each draw rather than written into a
@@ -2492,7 +2535,14 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipelineLayout_,
             0, 1, &shadowParams_.set, 0, nullptr);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipelineLayout_,
+            1, 1, &shadowInstanceSet_[frameIdx], 0, nullptr);
+        const ShadowPush push{.lightSpaceModel = glm::mat4(1.0f), .flags = passFlags, .wind = wind};
+        vkCmdPushConstants(cmd, shadowPipelineLayout_, kSharedShadowPushStages,
+                           0, sizeof(ShadowPush), &push);
 
+        // The two passes are recorded at once, each into its own stretch.
+        const uint32_t firstCaster = foliagePass ? solidCount : 0;
         const auto& casters = shadowCasters_[foliagePass ? 1 : 0];
         for (std::size_t g = 0; g < casters.size();) {
             const uint32_t modelId = casters[g].first;
@@ -2514,6 +2564,20 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
             VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(cmd, 0, 1, &model.vertexBuffer, &offset);
             vkCmdBindIndexBuffer(cmd, model.indexBuffer, 0, VK_INDEX_TYPE_UINT16);
+
+            // Every copy of the model in one draw per batch. This was a push and
+            // a draw for each copy of each batch, which was most of the pass.
+            for (std::size_t k = g; k < groupEnd; ++k) {
+                const auto& instance = instances[casters[k].second];
+                // The instance's own origin is what gives the wind its per-tree
+                // phase; the height and amplitude beside it are the model's.
+                const glm::vec3 origin = glm::vec3(instance.modelMatrix[3]);
+                gpuCasters[firstCaster + k] = {
+                    .lightSpaceModel = lightSpaceMatrix * instance.modelMatrix,
+                    .sway = glm::vec4(origin.x, origin.y, modelSwayZW.x, modelSwayZW.y)};
+            }
+            const auto copies = static_cast<uint32_t>(groupEnd - g);
+            const uint32_t firstCopy = firstCaster + static_cast<uint32_t>(g);
 
             for (const auto& batch : model.batches) {
                 if (batch.submeshLevel > 0) continue;
@@ -2546,23 +2610,9 @@ void M2Renderer::renderShadow(VkCommandBuffer cmd, const glm::mat4& lightSpaceMa
                         shadowPipelineLayout_, 0, 1, &shadowParams_.set, 0, nullptr);
                 }
 
-                for (std::size_t k = g; k < groupEnd; ++k) {
-                    const auto& instance = instances[casters[k].second];
-                    // The instance's own origin is what gives the wind its
-                    // per-tree phase; the height and amplitude beside it are
-                    // the model's.
-                    const glm::vec3 origin = glm::vec3(instance.modelMatrix[3]);
-                    ShadowPush push{
-                        .lightSpaceModel = lightSpaceMatrix * instance.modelMatrix,
-                        .sway = glm::vec4(origin.x, origin.y, modelSwayZW.x, modelSwayZW.y),
-                        .flags = passFlags,
-                        .wind = wind};
-                    vkCmdPushConstants(cmd, shadowPipelineLayout_, kSharedShadowPushStages,
-                                       0, sizeof(ShadowPush), &push);
-                    vkCmdDrawIndexed(cmd, batch.indexCount, 1, batch.indexStart, 0, 0);
-                }
+                vkCmdDrawIndexed(cmd, batch.indexCount, copies, batch.indexStart, 0, firstCopy);
             }
-            castersDrawn[foliagePass ? 1 : 0] += static_cast<uint32_t>(groupEnd - g);
+            castersDrawn[foliagePass ? 1 : 0] += copies;
             g = groupEnd;
         }
     };
