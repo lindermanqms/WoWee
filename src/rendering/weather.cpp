@@ -4,9 +4,12 @@
 #include "rendering/vk_shader.hpp"
 #include "rendering/vk_pipeline.hpp"
 #include "rendering/vk_frame_data.hpp"
+#include "rendering/vk_texture.hpp"
 #include "rendering/vk_utils.hpp"
+#include "pipeline/asset_manager.hpp"
 #include "core/logger.hpp"
-#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <chrono>
 #include <random>
 #include <cmath>
 #include <cstring>
@@ -15,9 +18,7 @@ namespace wowee {
 namespace rendering {
 
 namespace {
-// Seeded RNG for weather particle positions and cycle durations.
-// Replaces bare rand() which defaults to seed 1 without srand(),
-// producing identical weather patterns on every launch.
+// Seeded RNG for cycle durations.
 std::mt19937& weatherRng() {
     static std::mt19937 gen(std::random_device{}());
     return gen;
@@ -25,297 +26,227 @@ std::mt19937& weatherRng() {
 float weatherRandFloat() {
     return std::uniform_real_distribution<float>(0.0f, 1.0f)(weatherRng());
 }
+
+// How many fall in a second at full intensity, from the 3.3.5a client, times
+// how long one takes to cross the shader's box.
+constexpr float RAIN_PER_SECOND = 35000.0f;
+constexpr float SNOW_PER_SECOND = 14000.0f;
+constexpr float BOX_HEIGHT = 40.0f;
+constexpr float SPLASH_SECONDS = 0.25f;
+constexpr float GROUND_UNKNOWN = -1.0e6f;
+
+struct WeatherPush {
+    float time;
+    float intensity;
+    int kind;
+};
+constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+VkPipelineColorBlendAttachmentState blendModulate2x() {
+    VkPipelineColorBlendAttachmentState state = PipelineBuilder::blendAlpha();
+    state.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
+    state.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+    state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    return state;
+}
 } // namespace
 
-Weather::Weather() {
-}
+Weather::Weather() = default;
 
 Weather::~Weather() {
     shutdown();
 }
 
-/// Builds the one pipeline this effect draws with, vertex layout and all.
-///
-/// initialize() and recreatePipelines() described it identically, which is two
-/// statements of what a weather particle vertex is in one file.
-void Weather::buildPipelines(VkDevice device,
-                             const VkPipelineShaderStageCreateInfo& vertStage,
-                             const VkPipelineShaderStageCreateInfo& fragStage) {
-    // Vertex input: position only (vec3), stride = 3 * sizeof(float)
-    VkVertexInputBindingDescription binding{};
-    binding.binding = 0;
-    binding.stride = 3 * sizeof(float);
-    binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-
-    VkVertexInputAttributeDescription posAttr{};
-    posAttr.location = 0;
-    posAttr.binding = 0;
-    posAttr.format = VK_FORMAT_R32G32B32_SFLOAT;
-    posAttr.offset = 0;
-
-    // Dynamic viewport and scissor
-    std::vector<VkDynamicState> dynamicStates = viewportAndScissorDynamic();
-
-    pipeline = PipelineBuilder()
-        .setShaders(vertStage, fragStage)
-        .setVertexInput({binding}, {posAttr})
-        .setTopology(VK_PRIMITIVE_TOPOLOGY_POINT_LIST)
-        .setRasterization(VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE)
-        .setDepthTest(true, false, VK_COMPARE_OP_LESS)  // depth test on, write off (transparent particles)
-        .setColorBlendAttachment(PipelineBuilder::blendAlpha())
-        .setMultisample(vkCtx->getMsaaSamples())
-        .setLayout(pipelineLayout)
-        .setRenderPass(vkCtx->getImGuiRenderPass())
-        .setDynamicStates(dynamicStates)
-        .build(device, vkCtx->getPipelineCache());
+void Weather::buildPipelines() {
+    VkDevice device = vkCtx->getDevice();
+    auto shaders = loadShaderPair(device, "assets/shaders/weather.vert.spv", "assets/shaders/weather.frag.spv", "weather");
+    if (!shaders) return;
+    const auto build = [&](const VkPipelineColorBlendAttachmentState& blend) {
+        return PipelineBuilder()
+            .setShaders(shaders.vertStage, shaders.fragStage)
+            .setVertexInput({}, {})
+            .setTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+            .setRasterization(VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE)
+            .setDepthTest(true, false, VK_COMPARE_OP_LESS)
+            .setColorBlendAttachment(blend)
+            .setMultisample(vkCtx->getMsaaSamples())
+            .setLayout(pipelineLayout_)
+            .setRenderPass(vkCtx->getImGuiRenderPass())
+            .setDynamicStates(viewportAndScissorDynamic())
+            .build(device, vkCtx->getPipelineCache());
+    };
+    waterPipeline_ = build(blendModulate2x());
+    snowPipeline_ = build(PipelineBuilder::blendAlpha());
+    if (!waterPipeline_ || !snowPipeline_) LOG_ERROR("Failed to create weather pipelines");
 }
 
 bool Weather::initialize(VkContext* ctx, VkDescriptorSetLayout perFrameLayout) {
-    LOG_INFO("Initializing weather system");
-
     vkCtx = ctx;
     VkDevice device = vkCtx->getDevice();
 
-    // Load SPIR-V shaders
-    auto shaders = loadShaderPair(device, "assets/shaders/weather.vert.spv", "assets/shaders/weather.frag.spv", "weather");
-    if (!shaders) return false;
-    const auto& vertStage = shaders.vertStage;
-    const auto& fragStage = shaders.fragStage;
+    VkDescriptorSetLayoutBinding bindings[4]{};
+    for (uint32_t b = 0; b < 4; ++b) {
+        bindings[b].binding = b;
+        bindings[b].descriptorCount = 1;
+        bindings[b].descriptorType = b == 0 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                                            : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindings[b].stageFlags = b == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo layoutCI{};
+    layoutCI.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutCI.bindingCount = 4;
+    layoutCI.pBindings = bindings;
+    if (vkCreateDescriptorSetLayout(device, &layoutCI, nullptr, &setLayout_) != VK_SUCCESS) return false;
 
-    // Push constant range: { float particleSize; float pad0; float pad1; float pad2; vec4 particleColor; } = 32 bytes
-    VkPushConstantRange pushRange{};
-    pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    pushRange.offset = 0;
-    pushRange.size = 32;  // 4 floats + vec4
-
-    // Create pipeline layout with perFrameLayout (set 0) + push constants
-    pipelineLayout = createPipelineLayout(device, {perFrameLayout}, {pushRange});
-    if (pipelineLayout == VK_NULL_HANDLE) {
+    pipelineLayout_ = createPipelineLayout(device, {perFrameLayout, setLayout_},
+                                           {{kPushStages, 0, sizeof(WeatherPush)}});
+    if (pipelineLayout_ == VK_NULL_HANDLE) {
         LOG_ERROR("Failed to create weather pipeline layout");
         return false;
     }
+    buildPipelines();
+    if (!waterPipeline_ || !snowPipeline_) return false;
 
-    buildPipelines(device, vertStage, fragStage);
-
-
-    if (pipeline == VK_NULL_HANDLE) {
-        LOG_ERROR("Failed to create weather pipeline");
-        return false;
+    for (auto& buffer : groundBuffer_) {
+        buffer = createBuffer(vkCtx->getAllocator(), sizeof(float) * GRID * GRID,
+                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU);
+        if (!buffer.buffer) return false;
     }
 
-    // Create a dynamic mapped vertex buffer large enough for MAX_PARTICLES
-    dynamicVBSize = MAX_PARTICLES * sizeof(glm::vec3);
-    AllocatedBuffer buf = createBuffer(vkCtx->getAllocator(), dynamicVBSize,
-        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU);
-    dynamicVB = buf.buffer;
-    dynamicVBAlloc = buf.allocation;
-    dynamicVBAllocInfo = buf.info;
+    // Nearest cells first, so the ground underfoot is known before the edge.
+    cellOrder_.clear();
+    for (int y = -GRID / 2; y < GRID / 2; ++y)
+        for (int x = -GRID / 2; x < GRID / 2; ++x) cellOrder_.emplace_back(x, y);
+    std::sort(cellOrder_.begin(), cellOrder_.end(), [](const glm::ivec2& a, const glm::ivec2& b) {
+        return a.x * a.x + a.y * a.y < b.x * b.x + b.y * b.y;
+    });
+    ground_.assign(GRID * GRID, GROUND_UNKNOWN);
+    groundOwner_.assign(GRID * GRID, glm::ivec2(INT32_MIN));
+    return true;
+}
 
-    if (dynamicVB == VK_NULL_HANDLE) {
-        LOG_ERROR("Failed to create weather dynamic vertex buffer");
-        return false;
+bool Weather::loadTextures(pipeline::AssetManager& assets) {
+    static constexpr const char* kPaths[3] = {
+        "textures\\Weather\\RainDrop01.blp",
+        "textures\\Weather\\RainDropSplash01.blp",
+        "textures\\Weather\\SnowFlake01.blp"};
+    VkDevice device = vkCtx->getDevice();
+    for (int t = 0; t < 3; ++t) {
+        auto image = assets.loadTexture(kPaths[t]);
+        textures_[t] = std::make_unique<VkTexture>();
+        if (!image.isValid() || !textures_[t]->uploadBLP(*vkCtx, image)) {
+            LOG_WARNING("Weather: could not load ", kPaths[t]);
+            return false;
+        }
+        textures_[t]->createSampler(device, VK_FILTER_LINEAR, VK_FILTER_LINEAR,
+                                    VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     }
 
-    // Reserve space for particles
-    particles.reserve(MAX_PARTICLES);
-    particlePositions.reserve(MAX_PARTICLES);
+    VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, FRAMES},
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * 3}};
+    VkDescriptorPoolCreateInfo poolCI{};
+    poolCI.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolCI.maxSets = FRAMES;
+    poolCI.poolSizeCount = 2;
+    poolCI.pPoolSizes = sizes;
+    if (vkCreateDescriptorPool(device, &poolCI, nullptr, &descriptorPool_) != VK_SUCCESS) return false;
 
-    LOG_INFO("Weather system initialized");
+    for (uint32_t f = 0; f < FRAMES; ++f) {
+        VkDescriptorSetAllocateInfo alloc{};
+        alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        alloc.descriptorPool = descriptorPool_;
+        alloc.descriptorSetCount = 1;
+        alloc.pSetLayouts = &setLayout_;
+        if (vkAllocateDescriptorSets(device, &alloc, &sets_[f]) != VK_SUCCESS) return false;
+
+        VkDescriptorBufferInfo ground{groundBuffer_[f].buffer, 0, VK_WHOLE_SIZE};
+        VkDescriptorImageInfo images[3];
+        VkWriteDescriptorSet writes[4]{};
+        for (uint32_t b = 0; b < 4; ++b) {
+            writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[b].dstSet = sets_[f];
+            writes[b].dstBinding = b;
+            writes[b].descriptorCount = 1;
+            if (b == 0) {
+                writes[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[b].pBufferInfo = &ground;
+            } else {
+                images[b - 1] = textures_[b - 1]->descriptorInfo();
+                writes[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                writes[b].pImageInfo = &images[b - 1];
+            }
+        }
+        vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
+    }
     return true;
 }
 
 void Weather::recreatePipelines() {
     if (!vkCtx) return;
-    VkDevice device = vkCtx->getDevice();
-
-    destroy(device, pipeline);
-
-    auto shaders = loadShaderPair(device, "assets/shaders/weather.vert.spv", "assets/shaders/weather.frag.spv", "weather");
-    if (!shaders) return;
-    const auto& vertStage = shaders.vertStage;
-    const auto& fragStage = shaders.fragStage;
-
-    buildPipelines(device, vertStage, fragStage);
-
-
-    if (pipeline == VK_NULL_HANDLE) {
-        LOG_ERROR("Weather::recreatePipelines: failed to create pipeline");
-    }
+    destroy(vkCtx->getDevice(), waterPipeline_);
+    destroy(vkCtx->getDevice(), snowPipeline_);
+    buildPipelines();
 }
 
-void Weather::update(const Camera& camera, float deltaTime) {
-    if (!enabled || weatherType == Type::NONE) {
-        return;
+void Weather::update(const Camera& camera, float deltaTime, pipeline::AssetManager* assets,
+                     const GroundQuery& groundAt) {
+    if (!enabled || weatherType == Type::NONE || !vkCtx) return;
+    if (!texturesTried_ && assets) {
+        texturesTried_ = true;
+        ready_ = loadTextures(*assets);
     }
-
-    // Initialize particles if needed
-    if (particles.empty()) {
-        resetParticles(camera);
-    }
-
-    // Calculate active particle count based on intensity
-    int targetParticleCount =
-        static_cast<int>(MAX_PARTICLES * intensity * densityScale_);
-
-    // Adjust particle count
-    while (static_cast<int>(particles.size()) < targetParticleCount) {
-        Particle p;
-        p.position = getRandomPosition(camera.getPosition());
-        p.position.y = camera.getPosition().y + SPAWN_HEIGHT;
-        p.lifetime = 0.0f;
-
-        if (weatherType == Type::RAIN) {
-            p.velocity = glm::vec3(0.0f, -50.0f, 0.0f);  // Fast downward
-            p.maxLifetime = 5.0f;
-        } else if (weatherType == Type::STORM) {
-            // Storm: faster, angled rain with wind
-            p.velocity = glm::vec3(15.0f, -70.0f, 8.0f);
-            p.maxLifetime = 3.5f;
-        } else {  // SNOW
-            p.velocity = glm::vec3(0.0f, -5.0f, 0.0f);   // Slow downward
-            p.maxLifetime = 10.0f;
-        }
-
-        particles.push_back(p);
-    }
-
-    while (static_cast<int>(particles.size()) > targetParticleCount) {
-        particles.pop_back();
-    }
-
-    // Combined update + position copy. Hoist camera.getPosition() out of
-    // the per-particle call (each was re-reading the camera member) and
-    // fold the position-copy pass into the update loop so we only walk
-    // the particle vector once.
-    const glm::vec3 cameraPos = camera.getPosition();
-    particlePositions.clear();
-    particlePositions.reserve(particles.size());
-    for (auto& particle : particles) {
-        updateParticle(particle, cameraPos, deltaTime);
-        particlePositions.push_back(particle.position);
-    }
+    // Wrapped where a float still resolves a drop's fall to a hundredth of a
+    // yard. Every drop jumps once each ten minutes, between two frames.
+    time_ = std::fmod(time_ + deltaTime, 600.0f);
+    updateGround(camera.getPosition(), groundAt);
 }
 
-void Weather::updateParticle(Particle& particle, const glm::vec3& cameraPos, float deltaTime) {
-    // Update lifetime
-    particle.lifetime += deltaTime;
-
-    // Reset if lifetime exceeded or too far from camera
-    glm::vec3 toCamera = particle.position - cameraPos;
-    float distSq = glm::dot(toCamera, toCamera);
-
-    if (particle.lifetime >= particle.maxLifetime || distSq > SPAWN_VOLUME_SIZE * SPAWN_VOLUME_SIZE ||
-        particle.position.y < cameraPos.y - 20.0f) {
-        // Respawn at top
-        particle.position = getRandomPosition(cameraPos);
-        particle.position.y = cameraPos.y + SPAWN_HEIGHT;
-        particle.lifetime = 0.0f;
+/// Keeps the height of whatever is under the sky in each cell round the camera.
+/// Only a cell that has just come into range is asked for, and only a fraction
+/// of a millisecond's worth of them a frame.
+void Weather::updateGround(const glm::vec3& cameraPos, const GroundQuery& groundAt) {
+    if (!groundAt) return;
+    const glm::ivec2 centre(static_cast<int>(std::floor(cameraPos.x / CELL)),
+                            static_cast<int>(std::floor(cameraPos.y / CELL)));
+    const auto started = std::chrono::steady_clock::now();
+    bool spent = false;
+    for (const glm::ivec2& offset : cellOrder_) {
+        const glm::ivec2 cell = centre + offset;
+        const std::size_t slot = static_cast<std::size_t>((cell.y & (GRID - 1)) * GRID + (cell.x & (GRID - 1)));
+        if (groundOwner_[slot] == cell) continue;
+        ground_[slot] = GROUND_UNKNOWN;
+        if (spent) continue;
+        const auto height = groundAt((static_cast<float>(cell.x) + 0.5f) * CELL,
+                                     (static_cast<float>(cell.y) + 0.5f) * CELL, cameraPos.z + BOX_HEIGHT);
+        ground_[slot] = height.value_or(GROUND_UNKNOWN);
+        groundOwner_[slot] = cell;
+        spent = std::chrono::steady_clock::now() - started > std::chrono::microseconds(300);
     }
-
-    // Add wind effect for snow
-    if (weatherType == Type::SNOW) {
-        float windX = std::sin(particle.lifetime * 0.5f) * 2.0f;
-        float windZ = std::cos(particle.lifetime * 0.3f) * 2.0f;
-        particle.velocity.x = windX;
-        particle.velocity.z = windZ;
-    }
-    // Storm: gusty, turbulent wind with varying direction
-    if (weatherType == Type::STORM) {
-        float gust = std::sin(particle.lifetime * 1.5f + particle.position.x * 0.1f) * 5.0f;
-        particle.velocity.x = 15.0f + gust;
-        particle.velocity.z = 8.0f + std::cos(particle.lifetime * 2.0f) * 3.0f;
-    }
-
-    // Update position
-    particle.position += particle.velocity * deltaTime;
 }
 
 void Weather::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet) {
-    if (!enabled || weatherType == Type::NONE || particlePositions.empty() ||
-        pipeline == VK_NULL_HANDLE) {
-        return;
+    if (!enabled || weatherType == Type::NONE || !ready_ || !waterPipeline_ || !snowPipeline_) return;
+    const uint32_t frame = vkCtx->getCurrentFrame() % FRAMES;
+    if (void* mapped = groundBuffer_[frame].info.pMappedData) {
+        std::memcpy(mapped, ground_.data(), ground_.size() * sizeof(float));
     }
 
-    // Upload particle positions to mapped buffer
-    VkDeviceSize uploadSize = particlePositions.size() * sizeof(glm::vec3);
-    if (uploadSize > 0 && dynamicVBAllocInfo.pMappedData) {
-        std::memcpy(dynamicVBAllocInfo.pMappedData, particlePositions.data(), uploadSize);
-    }
-
-    // Push constant data: { float particleSize; float pad0; float pad1; float pad2; vec4 particleColor; }
-    struct WeatherPush {
-        float particleSize;
-        float pad0;
-        float pad1;
-        float pad2;
-        glm::vec4 particleColor;
+    const VkDescriptorSet sets[2] = {perFrameSet, sets_[frame]};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 2, sets, 0, nullptr);
+    const auto draw = [&](VkPipeline pipeline, int kind, uint32_t vertices, int count) {
+        if (count <= 0) return;
+        const WeatherPush push{time_, intensity, kind};
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdPushConstants(cmd, pipelineLayout_, kPushStages, 0, sizeof(push), &push);
+        vkCmdDraw(cmd, vertices, static_cast<uint32_t>(count), 0, 0);
     };
-
-    WeatherPush push{};
-    if (weatherType == Type::RAIN) {
-        push.particleSize = 3.0f;
-        push.particleColor = glm::vec4(0.7f, 0.8f, 0.9f, 0.6f);
-    } else if (weatherType == Type::STORM) {
-        push.particleSize = 3.5f;
-        push.particleColor = glm::vec4(0.6f, 0.65f, 0.75f, 0.7f);  // Darker, more opaque
-    } else {  // SNOW
-        push.particleSize = 8.0f;
-        push.particleColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.9f);
+    if (weatherType == Type::SNOW) {
+        draw(snowPipeline_, 2, 6, getParticleCount());
+    } else {
+        draw(waterPipeline_, 1, 6, static_cast<int>(RAIN_PER_SECOND * SPLASH_SECONDS * intensity * densityScale_));
+        draw(waterPipeline_, 0, 3, getParticleCount());
     }
-
-    // Bind pipeline
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-
-    // Bind per-frame descriptor set (set 0 - camera UBO)
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout,
-        0, 1, &perFrameSet, 0, nullptr);
-
-    // Push constants
-    vkCmdPushConstants(cmd, pipelineLayout,
-        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-        0, sizeof(push), &push);
-
-    // Bind vertex buffer
-    VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(cmd, 0, 1, &dynamicVB, &offset);
-
-    // Draw particles as points
-    vkCmdDraw(cmd, static_cast<uint32_t>(particlePositions.size()), 1, 0, 0);
-}
-
-void Weather::resetParticles(const Camera& camera) {
-    particles.clear();
-
-    int particleCount = static_cast<int>(MAX_PARTICLES * intensity * densityScale_);
-    glm::vec3 cameraPos = camera.getPosition();
-
-    for (int i = 0; i < particleCount; ++i) {
-        Particle p;
-        p.position = getRandomPosition(cameraPos);
-        p.position.y = cameraPos.y + SPAWN_HEIGHT * (weatherRandFloat());
-        p.lifetime = 0.0f;
-
-        if (weatherType == Type::RAIN) {
-            p.velocity = glm::vec3(0.0f, -50.0f, 0.0f);
-            p.maxLifetime = 5.0f;
-        } else {  // SNOW
-            p.velocity = glm::vec3(0.0f, -5.0f, 0.0f);
-            p.maxLifetime = 10.0f;
-        }
-
-        particles.push_back(p);
-    }
-}
-
-glm::vec3 Weather::getRandomPosition(const glm::vec3& center) const {
-    // Reuse the shared weather RNG to avoid duplicate generator state
-    static std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
-
-    float x = center.x + dist(weatherRng()) * SPAWN_VOLUME_SIZE;
-    float z = center.z + dist(weatherRng()) * SPAWN_VOLUME_SIZE;
-    float y = center.y;
-
-    return glm::vec3(x, y, z);
 }
 
 void Weather::setIntensity(float intensity) {
@@ -323,19 +254,31 @@ void Weather::setIntensity(float intensity) {
 }
 
 int Weather::getParticleCount() const {
-    return static_cast<int>(particles.size());
+    if (weatherType == Type::NONE) return 0;
+    const bool snow = weatherType == Type::SNOW;
+    const float perSecond = snow ? SNOW_PER_SECOND : RAIN_PER_SECOND;
+    const float fallSpeed = snow ? 2.0f + 3.5f * intensity : 28.0f + 4.0f * intensity;
+    return static_cast<int>(perSecond * intensity * densityScale_ * BOX_HEIGHT / fallSpeed);
 }
 
 void Weather::shutdown() {
-    if (vkCtx) {
-        destroyParticleResources(vkCtx->getDevice(), vkCtx->getAllocator(),
-                                 pipeline, pipelineLayout, dynamicVB,
-                                 dynamicVBAlloc);
+    if (!vkCtx) return;
+    VkDevice device = vkCtx->getDevice();
+    for (auto& texture : textures_) {
+        if (texture) texture->destroy(device, vkCtx->getAllocator());
+        texture.reset();
     }
-
+    if (descriptorPool_) vkDestroyDescriptorPool(device, descriptorPool_, nullptr);
+    descriptorPool_ = VK_NULL_HANDLE;
+    for (auto& buffer : groundBuffer_) destroyBuffer(vkCtx->getAllocator(), buffer);
+    destroy(device, waterPipeline_);
+    destroy(device, snowPipeline_);
+    if (pipelineLayout_) vkDestroyPipelineLayout(device, pipelineLayout_, nullptr);
+    pipelineLayout_ = VK_NULL_HANDLE;
+    if (setLayout_) vkDestroyDescriptorSetLayout(device, setLayout_, nullptr);
+    setLayout_ = VK_NULL_HANDLE;
+    ready_ = texturesTried_ = false;
     vkCtx = nullptr;
-    particles.clear();
-    particlePositions.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -440,7 +383,6 @@ void Weather::updateZoneWeather(uint32_t zoneId, float deltaTime) {
     if (intensity <= 0.01f && targetIntensity_ <= 0.01f) {
         if (weatherType != Type::NONE) {
             weatherType = Type::NONE;
-            particles.clear();
         }
     }
 

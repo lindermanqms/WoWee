@@ -1,29 +1,31 @@
 #pragma once
 
+#include "rendering/vk_utils.hpp"
 #include <algorithm>
 
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 #include <glm/glm.hpp>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <vector>
 #include <unordered_map>
 
 namespace wowee {
+namespace pipeline { class AssetManager; }
 namespace rendering {
 
 class Camera;
 class VkContext;
+class VkTexture;
 
 /**
- * @brief Weather particle system for rain and snow
+ * @brief Rain, splashes and snow, as the 3.3.5a client drew them
  *
- * Features:
- * - Rain particles (fast vertical drops)
- * - Snow particles (slow floating flakes)
- * - Particle recycling for efficiency
- * - Camera-relative positioning (follows player)
- * - Adjustable intensity (light, medium, heavy)
- * - Vulkan point-sprite rendering
+ * The shader places every drop from its number and the clock; the only thing
+ * kept up here is how high the ground is around the camera, so splashes land
+ * on it and a roof keeps the rain off.
  */
 class Weather {
 public:
@@ -37,25 +39,12 @@ public:
     Weather();
     ~Weather();
 
-    /**
-     * @brief Initialize weather system
-     * @param ctx Vulkan context
-     * @param perFrameLayout Descriptor set layout for the per-frame UBO (set 0)
-     * @return true if initialization succeeded
-     */
     [[nodiscard]] bool initialize(VkContext* ctx, VkDescriptorSetLayout perFrameLayout);
     void recreatePipelines();
-    /// The pipeline state both initialize() and recreatePipelines() need.
-    void buildPipelines(VkDevice device,
-                        const VkPipelineShaderStageCreateInfo& vertStage,
-                        const VkPipelineShaderStageCreateInfo& fragStage);
-
-    /**
-     * @brief Update weather particles
-     * @param camera Camera for particle positioning
-     * @param deltaTime Time since last frame
-     */
-    void update(const Camera& camera, float deltaTime);
+    /// The highest surface at or under z, for splashes and for what a roof covers.
+    using GroundQuery = std::function<std::optional<float>(float x, float y, float z)>;
+    void update(const Camera& camera, float deltaTime, pipeline::AssetManager* assets,
+                const GroundQuery& groundAt);
 
     /**
      * @brief Render weather particles
@@ -135,31 +124,31 @@ public:
     void shutdown();
 
 private:
-    struct Particle {
-        glm::vec3 position;
-        glm::vec3 velocity;
-        float lifetime;
-        float maxLifetime;
-    };
+    void buildPipelines();
+    bool loadTextures(pipeline::AssetManager& assets);
+    void updateGround(const glm::vec3& cameraPos, const GroundQuery& groundAt);
 
-    void resetParticles(const Camera& camera);
-    void updateParticle(Particle& particle, const glm::vec3& cameraPos, float deltaTime);
-    [[nodiscard]] glm::vec3 getRandomPosition(const glm::vec3& center) const;
+    // These three are the shader's as well; see weather.vert.glsl.
+    static constexpr int GRID = 64;
+    static constexpr float CELL = 1.5f;
+    static constexpr uint32_t FRAMES = 2;
 
-    // Vulkan objects
     VkContext* vkCtx = nullptr;
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    VkPipeline waterPipeline_ = VK_NULL_HANDLE;
+    VkPipeline snowPipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
+    VkDescriptorSet sets_[FRAMES] = {};
+    AllocatedBuffer groundBuffer_[FRAMES];
+    std::unique_ptr<VkTexture> textures_[3];
+    bool texturesTried_ = false;
+    bool ready_ = false;
 
-    // Dynamic mapped buffer for particle positions (updated every frame)
-    ::VkBuffer dynamicVB = VK_NULL_HANDLE;
-    VmaAllocation dynamicVBAlloc = VK_NULL_HANDLE;
-    VmaAllocationInfo dynamicVBAllocInfo{};
-    VkDeviceSize dynamicVBSize = 0;
-
-    // Particles
-    std::vector<Particle> particles;
-    std::vector<glm::vec3> particlePositions;  // For rendering
+    float time_ = 0.0f;
+    std::vector<glm::ivec2> cellOrder_;
+    std::vector<float> ground_;
+    std::vector<glm::ivec2> groundOwner_;
 
     // Weather parameters
     bool enabled = false;
@@ -167,10 +156,6 @@ private:
     float intensity = 0.5f;
     float densityScale_ = 1.0f;
 
-    // Particle system parameters
-    static constexpr int MAX_PARTICLES = 2000;
-    static constexpr float SPAWN_VOLUME_SIZE = 100.0f;  // Size of spawn area around camera
-    static constexpr float SPAWN_HEIGHT = 80.0f;        // Height above camera to spawn
 
     // Zone-based weather
     std::unordered_map<uint32_t, ZoneWeather> zoneWeatherTable_;

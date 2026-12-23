@@ -2152,7 +2152,17 @@ void Renderer::update(float deltaTime) {
 
     // Update weather particles
     if (weather && camera) {
-        weather->update(*camera, deltaTime);
+        weather->update(*camera, deltaTime, cachedAssetManager,
+                        [this](float x, float y, float z) {
+            std::optional<float> top;
+            const auto raise = [&](std::optional<float> h) {
+                if (h && *h <= z && (!top || *h > *top)) top = h;
+            };
+            if (terrainManager) raise(terrainManager->getHeightAt(x, y));
+            if (waterRenderer) raise(waterRenderer->getWaterHeightAt(x, y));
+            if (wmoRenderer) raise(wmoRenderer->getFloorHeight(x, y, z));
+            return top;
+        });
     }
 
     // Update lightning (storm / heavy rain)
