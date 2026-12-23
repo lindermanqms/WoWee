@@ -2468,6 +2468,7 @@ void SocialHandler::handlePartyMemberStats(network::Packet& packet, bool isFull)
         }
         if (!unitId.empty()) {
             if (updateFlags & (0x0002 | 0x0004)) owner_.addonEventCallbackRef()("UNIT_HEALTH", {unitId});
+            if (updateFlags & 0x0040) owner_.addonEventCallbackRef()("UNIT_LEVEL", {unitId});
             if (updateFlags & (0x0010 | 0x0020)) owner_.addonEventCallbackRef()("UNIT_POWER", {unitId});
             if (updateFlags & 0x0200) {
                 owner_.addonEventCallbackRef()("UNIT_AURA", {unitId});

@@ -2975,6 +2975,11 @@ void EntityController::handleNameQueryResponse(network::Packet& packet) {
             else if (data.guid == owner_.getPlayerGuid()) unitId = "player";
             if (!unitId.empty())
                 owner_.fireAddonEvent("UNIT_NAME_UPDATE", {unitId});
+            // The class comes with the name, and the party frames that were
+            // drawn without it kept the colour of whoever sat there before.
+            for (const auto& member : owner_.getPartyData().members) {
+                if (member.guid == data.guid) owner_.fireAddonEvent("PARTY_MEMBERS_CHANGED", {});
+            }
         }
     }
 }
