@@ -81,9 +81,19 @@ void EntitySpawner::update() {
         ~BatchGuard() { if (ctx) ctx->endUploadBatch(); }
     } batchGuard{uploadCtx};
 
-    processPlayerSpawnQueue();
+    // A body and a set of gear are each milliseconds of compositing, so they
+    // take turns: never both in one frame, and neither starves the other.
+    const auto gearReady = std::ranges::find_if(asyncEquipmentLoads_, [](const auto& load) {
+        return load.future.valid() &&
+               load.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    const bool spawnTurn = gearReady == asyncEquipmentLoads_.end() || !playerSpawnedLastUpdate_;
+    playerSpawnedLastUpdate_ = spawnTurn && processPlayerSpawnQueue();
     processCreatureSpawnQueue();
     processAsyncNpcCompositeResults();
+    if (!playerSpawnedLastUpdate_ && gearReady != asyncEquipmentLoads_.end()) {
+        applyEquipmentResult(gearReady);
+    }
     processDeferredEquipmentQueue();
     processGameObjectSpawnQueue();
     processPendingTransportRegistrations();
@@ -324,6 +334,14 @@ void EntitySpawner::queueGameObjectSpawn(uint64_t guid, uint32_t entry, uint32_t
 void EntitySpawner::queuePlayerEquipment(uint64_t guid,
                                           const std::array<uint32_t, 19>& displayInfoIds,
                                           const std::array<uint8_t, 19>& inventoryTypes) {
+    // Only the latest set matters, so it takes the place of one still waiting.
+    const auto waiting = std::ranges::find_if(deferredEquipmentQueue_, [guid](const auto& queued) {
+        return queued.first == guid;
+    });
+    if (waiting != deferredEquipmentQueue_.end()) {
+        waiting->second = {displayInfoIds, inventoryTypes};
+        return;
+    }
     deferredEquipmentQueue_.push_back({guid, {displayInfoIds, inventoryTypes}});
 }
 
