@@ -48,4 +48,12 @@ std::vector<ShapeshiftForm> knownShapeshiftForms(uint8_t classId, const KnownSpe
     return out;
 }
 
+/// Whether cancelling this aura removes a voluntary shapeshift form.
+///
+/// Warrior stances carry SPELL_ATTR1_NO_AURA_ICON and cannot be dropped except
+/// by switching stances; Death Knight presences carry SPELL_ATTR0_NO_AURA_CANCEL
+/// in Spell.dbc. Druid forms, Ghost Wolf, Shadowform, Stealth (ranks 1-4), and
+/// Metamorphosis can be cancelled via CMSG_CANCEL_AURA.
+bool isCancelableShapeshiftSpell(uint32_t spellId);
+
 }  // namespace wowee::game

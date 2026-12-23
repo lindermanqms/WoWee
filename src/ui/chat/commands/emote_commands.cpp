@@ -6,6 +6,7 @@
 #include "ui/chat_panel.hpp"
 #include "game/game_handler.hpp"
 #include "game/pet_action.hpp"
+#include "game/shapeshift_forms.hpp"
 #include "rendering/renderer.hpp"
 #include "rendering/animation_controller.hpp"
 #include <algorithm>
@@ -99,8 +100,10 @@ class CancelFormCommand : public IChatCommand {
 public:
     ChatCommandResult execute(ChatCommandContext& ctx) override {
         for (const auto& aura : ctx.gameHandler.getPlayerAuras()) {
-            if (aura.spellId == 0) continue;
-            if (aura.flags & 0x20) {
+            if (aura.isEmpty() || aura.spellId == 0) continue;
+            // aura.flags 0x20 is AFLAG_DURATION, not shapeshift; match the
+            // actual cancelable form spell ids instead of stripping a buff.
+            if (game::isCancelableShapeshiftSpell(aura.spellId)) {
                 ctx.gameHandler.cancelAura(aura.spellId);
                 break;
             }

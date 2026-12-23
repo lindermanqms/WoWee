@@ -55,4 +55,33 @@ std::vector<ShapeshiftForm> allShapeshiftForms(uint8_t classId) {
     }
 }
 
+bool isCancelableShapeshiftSpell(uint32_t spellId) {
+    switch (spellId) {
+        // Druid forms (including Dire Bear)
+        case SPELL_BEAR_FORM:
+        case SPELL_DIRE_BEAR_FORM:
+        case SPELL_AQUATIC_FORM:
+        case SPELL_CAT_FORM:
+        case SPELL_TRAVEL_FORM:
+        case SPELL_MOONKIN_FORM:
+        case SPELL_TREE_OF_LIFE:
+        case SPELL_FLIGHT_FORM:
+        case SPELL_SWIFT_FLIGHT:
+        // Shaman Ghost Wolf
+        case 2645u:
+        // Priest Shadowform
+        case SPELL_SHADOWFORM:
+        // Rogue Stealth (ranks 1-4)
+        case SPELL_STEALTH:
+        case 1785u:
+        case 1786u:
+        case 1787u:
+        // Warlock Metamorphosis
+        case 47241u:
+            return true;
+        default:
+            return false;
+    }
+}
+
 }  // namespace wowee::game
