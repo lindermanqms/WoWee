@@ -20,6 +20,7 @@
 #include "pipeline/wowee_collision.hpp"
 #include "core/memory_monitor.hpp"
 #include "core/profiler.hpp"
+#include "core/thread_pool.hpp"
 #include "pipeline/asset_manager.hpp"
 #include "pipeline/adt_loader.hpp"
 #include "pipeline/m2_loader.hpp"
@@ -1549,8 +1550,7 @@ void TerrainManager::processPendingUnloads() {
 
     size_t unloaded = 0;
     while (!pendingUnloadQueue_.empty()) {
-        TileCoord coord = pendingUnloadQueue_.front();
-        pendingUnloadQueue_.pop_front();
+        const TileCoord coord = pendingUnloadQueue_.front();
 
         // Skip stale entries: the player may have reversed course since this
         // tile was queued, bringing it back within range. Unloading it now
@@ -1560,26 +1560,21 @@ void TerrainManager::processPendingUnloads() {
         const bool backInRange = dx*dx + dy*dy <= unloadRadius*unloadRadius;
         const auto loaded = loadedTiles.find(coord);
         const bool begun = loaded != loadedTiles.end() && loaded->second->unloadBegun;
-        if (backInRange && !begun) continue;
-
-        // Its doodads a handful at a time, thousands of them being what a tile
-        // costs. One that has lost some goes all the way, whoever comes back.
-        if (m2Renderer && loaded != loadedTiles.end()) {
-            constexpr size_t kSlice = 32;
-            auto& ids = loaded->second->m2InstanceIds;
-            while (!ids.empty() && spentMs() < budgetMs) {
-                loaded->second->unloadBegun = true;
-                const size_t keep = ids.size() - std::min(kSlice, ids.size());
-                m2Renderer->removeInstances({ids.begin() + static_cast<std::ptrdiff_t>(keep), ids.end()});
-                ids.resize(keep);
-            }
-            if (!ids.empty()) {
-                pendingUnloadQueue_.push_front(coord);
-                break;
-            }
+        if (backInRange && !begun) {
+            pendingUnloadQueue_.pop_front();
+            continue;
         }
 
-        unloadTile(coord.x, coord.y);
+        // A piece at a time. One that has lost some goes all the way, whoever
+        // comes back.
+        if (loaded != loadedTiles.end()) {
+            bool gone = unloadTileStep(coord);
+            while (!gone && spentMs() < budgetMs) gone = unloadTileStep(coord);
+            if (!gone) break;  // still at the front for the next frame
+        } else {
+            unloadTile(coord.x, coord.y);
+        }
+        pendingUnloadQueue_.pop_front();
         unloaded++;
         // Streaming only looks again on crossing a border: ask it to now.
         if (backInRange) lastStreamTile = {.x = -1, .y = -1};
@@ -1667,54 +1662,57 @@ void TerrainManager::unloadTile(int x, int y) {
         }
     }
 
-    auto it = loadedTiles.find(coord);
-    if (it == loadedTiles.end()) {
-        return;
+    while (!unloadTileStep(coord)) {}
+}
+
+bool TerrainManager::unloadTileStep(const TileCoord& coord) {
+    const auto it = loadedTiles.find(coord);
+    if (it == loadedTiles.end()) return true;
+    TerrainTile& tile = *it->second;
+
+    if (!tile.unloadBegun) {
+        LOG_INFO("Unloading terrain tile [", coord.x, ",", coord.y, "]");
+        tile.unloadBegun = true;
     }
 
-    LOG_INFO("Unloading terrain tile [", x, ",", y, "]");
-
-    const auto& tile = it->second;
-
-    // Remove doodad unique IDs from dedup set
-    for (uint32_t uid : tile->doodadUniqueIds) {
-        placedDoodadIds.erase(uid);
-    }
-    for (uint32_t uid : tile->wmoUniqueIds) {
-        placedWmoIds.erase(uid);
-        std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
-        preparedWmoUniqueIds_.erase(uid);
-    }
-
-    // Remove M2 doodad instances
-    if (m2Renderer) {
-        m2Renderer->removeInstances(tile->m2InstanceIds);
-        LOG_DEBUG("  Removed ", tile->m2InstanceIds.size(), " M2 instances");
-    }
-
-    // Remove WMO instances and their liquids
-    if (wmoRenderer) {
-        for (uint32_t id : tile->wmoInstanceIds) {
-            // Remove WMO liquids associated with this instance
-            if (waterRenderer) {
-                waterRenderer->removeWMO(id);
-            }
+    // Doodads, a handful of the thousands
+    if (auto& ids = tile.m2InstanceIds; !ids.empty()) {
+        constexpr size_t kSlice = 32;
+        const size_t keep = ids.size() - std::min(kSlice, ids.size());
+        if (m2Renderer) {
+            m2Renderer->removeInstances({ids.begin() + static_cast<std::ptrdiff_t>(keep), ids.end()});
         }
-        wmoRenderer->removeInstances(tile->wmoInstanceIds);
-        LOG_DEBUG("  Removed ", tile->wmoInstanceIds.size(), " WMO instances");
+        ids.resize(keep);
+        return false;
     }
 
-    // Remove terrain chunks for this tile
-    if (terrainRenderer) {
-        terrainRenderer->removeTile(x, y);
+    // Buildings and the liquids in them. Their dedup ids go in the same step,
+    // or a neighbour arriving in between would take them for still standing.
+    if (!tile.wmoInstanceIds.empty()) {
+        for (uint32_t uid : tile.wmoUniqueIds) {
+            placedWmoIds.erase(uid);
+            std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
+            preparedWmoUniqueIds_.erase(uid);
+        }
+        if (wmoRenderer) {
+            if (waterRenderer) {
+                for (uint32_t id : tile.wmoInstanceIds) waterRenderer->removeWMO(id);
+            }
+            wmoRenderer->removeInstances(tile.wmoInstanceIds);
+        }
+        tile.wmoInstanceIds.clear();
+        return false;
     }
 
-    // Remove water surfaces for this tile
-    if (waterRenderer) {
-        waterRenderer->removeTile(x, y);
-    }
+    for (uint32_t uid : tile.doodadUniqueIds) placedDoodadIds.erase(uid);
+    if (terrainRenderer) terrainRenderer->removeTile(coord.x, coord.y);
+    if (waterRenderer) waterRenderer->removeTile(coord.x, coord.y);
 
+    // Hundreds of vectors to free, and no one left to read them.
+    core::ThreadPool::ioWorkers().submit(
+        [dead = std::move(it->second)]() mutable { dead.reset(); });
     loadedTiles.erase(it);
+    return true;
 }
 
 void TerrainManager::stopWorkers() {

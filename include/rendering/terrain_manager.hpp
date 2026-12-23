@@ -63,7 +63,7 @@ struct TerrainTile {
     // Instance IDs for cleanup on unload
     std::vector<uint32_t> wmoInstanceIds;
     std::vector<uint32_t> wmoUniqueIds;  // For WMO dedup cleanup on unload
-    /// Some of its doodads are gone already, so it cannot be kept.
+    /// Some of it is gone already, so it cannot be kept.
     bool unloadBegun = false;
     std::vector<uint32_t> m2InstanceIds;
     std::vector<uint32_t> doodadUniqueIds;  // For dedup cleanup on unload
@@ -399,6 +399,9 @@ private:
      * Returns true when the tile is fully finalized (phase == DONE).
      */
     bool advanceFinalization(FinalizingTile& ft, float budgetMs);
+
+    /// Takes one bounded piece of a loaded tile away. True once it is all gone.
+    bool unloadTileStep(const TileCoord& coord);
 
     /**
      * Background worker thread loop
