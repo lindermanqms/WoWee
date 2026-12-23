@@ -156,66 +156,27 @@ void M2Renderer::rebuildNearSet(const glm::vec3& camPos) {
     nearSetGroundDist_ = groundDetailMaxDistance_;
     nearSetDirty_.store(false, std::memory_order_relaxed);
 
+    // Linear scan over instances: the near-set box covers nearly the whole
+    // loaded area (2 * (viewDist + slack) wide), so walking 1600+ unordered_map
+    // cells and gathering scattered indices + a stamp array was slower than a
+    // contiguous pass (measured doodadWait regressed from 3.0 ms to 6.1 ms).
+    // M2NearSetGrid stays for tight local queries (grass clearings, shadows).
+    clearKindIndices();
     const bool keepAll = instances.size() < kNearSetWorthwhile || skyMode_ || forceNoCull_;
     const float baseSq = nearSetBaseDist_ * nearSetBaseDist_;
-
-    if (keepAll || nearSetGrid_.size() != instances.size()) {
-        clearKindIndices();
-        for (size_t i = 0; i < instances.size(); ++i) {
-            auto& inst = instances[i];
-            const bool keep = keepAll ||
-                instanceWithinNearSet(inst, camPos, baseSq, nearSetViewDist_, nearSetGroundDist_);
-            if (keep && !inst.inNearSet) {
-                // Re-entering after being outside the cull dispatch: default to
-                // visible and skip HiZ until the next cull result lands (~2 frames).
-                inst.lastCullVisible = 1;
-                inst.hizPrevCulledFrames = 2;
-            }
-            inst.inNearSet = keep;
-            if (keep) fileKindIndices(inst, i);
+    for (size_t i = 0; i < instances.size(); ++i) {
+        auto& inst = instances[i];
+        const bool keep = keepAll ||
+            instanceWithinNearSet(inst, camPos, baseSq, nearSetViewDist_, nearSetGroundDist_);
+        if (keep && !inst.inNearSet) {
+            // Re-entering after being outside the cull dispatch: default to
+            // visible and skip HiZ until the next cull result lands (~2 frames).
+            inst.lastCullVisible = 1;
+            inst.hizPrevCulledFrames = 2;
         }
-        return;
+        inst.inNearSet = keep;
+        if (keep) fileKindIndices(inst, i);
     }
-
-    // Only walk XY cells that can contain an instance within the clamped view
-    // distance (plus near-set slack and the grid's radius slack). Oversized and
-    // moved instances are always yielded from extraSlots_.
-    nearSetPrev_.swap(nearIndices_);
-    clearKindIndices();
-    if (nearSetStamp_.size() < instances.size()) {
-        nearSetStamp_.resize(instances.size(), 0);
-    }
-    if (++nearSetStampValue_ == 0) {
-        std::fill(nearSetStamp_.begin(), nearSetStamp_.end(), 0);
-        nearSetStampValue_ = 1;
-    }
-    const uint32_t stamp = nearSetStampValue_;
-
-    const float boxHalf = nearSetViewDist_ + kNearSetSlack + M2NearSetGrid::kRadiusSlack;
-    nearSetGrid_.forEachInBox(
-        camPos.x - boxHalf, camPos.y - boxHalf,
-        camPos.x + boxHalf, camPos.y + boxHalf,
-        [&](uint32_t idx) {
-            if (idx >= instances.size() || nearSetStamp_[idx] == stamp) return;
-            auto& inst = instances[idx];
-            if (!instanceWithinNearSet(inst, camPos, baseSq, nearSetViewDist_, nearSetGroundDist_)) {
-                return;
-            }
-            nearSetStamp_[idx] = stamp;
-            if (!inst.inNearSet) {
-                inst.lastCullVisible = 1;
-                inst.hizPrevCulledFrames = 2;
-            }
-            inst.inNearSet = true;
-            fileKindIndices(inst, idx);
-        });
-
-    for (uint32_t oldIdx : nearSetPrev_) {
-        if (oldIdx < instances.size() && nearSetStamp_[oldIdx] != stamp) {
-            instances[oldIdx].inNearSet = false;
-        }
-    }
-    nearSetPrev_.clear();
 }
 
 void M2Renderer::refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float shadowRadius) {
@@ -267,7 +228,9 @@ void M2Renderer::refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float s
                 minY = std::min(minY, wy);
                 maxY = std::max(maxY, wy);
             }
-            if (boundsOk && minX <= maxX && minY <= maxY) {
+            constexpr float kMaxShadowBoxExtent = 2048.0f;
+            if (boundsOk && minX <= maxX && minY <= maxY &&
+                (maxX - minX) <= kMaxShadowBoxExtent && (maxY - minY) <= kMaxShadowBoxExtent) {
                 const float pad = M2NearSetGrid::kRadiusSlack * 1.5f;
                 nearSetGrid_.forEachInBox(
                     minX - pad, minY - pad, maxX + pad, maxY + pad,

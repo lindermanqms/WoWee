@@ -48,6 +48,16 @@ TEST_CASE("negative and boundary coordinates floor cleanly", "[m2nearsetgrid]") 
     CHECK(M2NearSetGrid::toCell(-0.01f) == -1);
     CHECK(M2NearSetGrid::toCell(-64.0f) == -1);
     CHECK(M2NearSetGrid::toCell(-64.01f) == -2);
+    CHECK(M2NearSetGrid::toCell(-1.0e20f) == M2NearSetGrid::toCell(-M2NearSetGrid::kMaxCoord));
+    CHECK(M2NearSetGrid::toCell(1.0e20f) == M2NearSetGrid::toCell(M2NearSetGrid::kMaxCoord));
+}
+
+TEST_CASE("out-of-range query boxes are ignored safely", "[m2nearsetgrid]") {
+    M2NearSetGrid grid;
+    grid.insert(0, 0.0f, 0.0f, false);
+    int visited = 0;
+    grid.forEachInBox(-1.0e20f, -10.0f, 1.0e20f, 10.0f, [&](uint32_t) { ++visited; });
+    CHECK(visited == 0);
 }
 
 TEST_CASE("extra slots are yielded outside the box without duplicates inside", "[m2nearsetgrid]") {
