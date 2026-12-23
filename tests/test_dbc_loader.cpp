@@ -2,7 +2,9 @@
 #include <catch_amalgamated.hpp>
 #include "pipeline/dbc_loader.hpp"
 #include "pipeline/dbc_layout.hpp"
+#include <atomic>
 #include <cstring>
+#include <thread>
 
 using wowee::pipeline::DBCFile;
 
@@ -506,4 +508,32 @@ TEST_CASE("Spell.dbc's created item comes from CREATE_ITEM and CREATE_ITEM_2", "
     CHECK(wowee::pipeline::spellCreatedItem(dbc, 0, effectFields, itemTypeFields) == 2840);
     CHECK(wowee::pipeline::spellCreatedItem(dbc, 1, effectFields, itemTypeFields) == 39900);
     CHECK(wowee::pipeline::spellCreatedItem(dbc, 2, effectFields, itemTypeFields) == 0);
+}
+
+TEST_CASE("The first lookups by id may come from several threads at once", "[dbc]") {
+    // The index is built by whoever asks first. Two NPCs dressed on two threads
+    // were both first, and filled one map between them.
+    constexpr uint32_t kRows = 4000;
+    std::vector<std::vector<uint32_t>> rows;
+    for (uint32_t i = 0; i < kRows; ++i) rows.push_back({i * 3 + 1, i});
+    const auto data = buildSyntheticDBC(kRows, 2, rows, std::string(1, '\0'));
+
+    for (int round = 0; round < 20; ++round) {
+        DBCFile dbc;
+        REQUIRE(dbc.load(data));
+        std::atomic<bool> go{false};
+        std::atomic<uint32_t> wrong{0};
+        std::vector<std::thread> askers;
+        for (int t = 0; t < 4; ++t) {
+            askers.emplace_back([&] {
+                while (!go.load()) std::this_thread::yield();
+                for (uint32_t i = 0; i < kRows; i += 7) {
+                    if (dbc.findRecordById(i * 3 + 1) != static_cast<int32_t>(i)) ++wrong;
+                }
+            });
+        }
+        go.store(true);
+        for (auto& asker : askers) asker.join();
+        CHECK(wrong.load() == 0);
+    }
 }
