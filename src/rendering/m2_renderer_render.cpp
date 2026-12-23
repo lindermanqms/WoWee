@@ -182,9 +182,7 @@ uint32_t M2Renderer::createInstance(uint32_t modelId, const glm::vec3& position,
     censusInstance(instance);
     instances.push_back(instance);
     size_t idx = instances.size() - 1;
-    instances[idx].inNearSet = true;
-    if (++nearSetAdded_ > kNearSetUnsorted) nearSetDirty_.store(true, std::memory_order_relaxed);
-    fileKindIndices(instances[idx], idx);
+    placeNewInstanceInNearSet(instances[idx], idx);
     instanceIndexById[instance.id] = idx;
     insertBounds(spatialGrid, instance.worldBoundsMin, instance.worldBoundsMax, instance.id);
 
@@ -265,9 +263,7 @@ uint32_t M2Renderer::createInstanceWithMatrix(uint32_t modelId, const glm::mat4&
     censusInstance(instance);
     instances.push_back(instance);
     size_t idx = instances.size() - 1;
-    instances[idx].inNearSet = true;
-    if (++nearSetAdded_ > kNearSetUnsorted) nearSetDirty_.store(true, std::memory_order_relaxed);
-    fileKindIndices(instances[idx], idx);
+    placeNewInstanceInNearSet(instances[idx], idx);
     instanceIndexById[instance.id] = idx;
     insertBounds(spatialGrid, instance.worldBoundsMin, instance.worldBoundsMax, instance.id);
 

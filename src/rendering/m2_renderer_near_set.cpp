@@ -83,28 +83,56 @@ void M2Renderer::refreshNearSet(const glm::vec3& camPos) {
     rebuildNearSet(camPos);
 }
 
+bool M2Renderer::instanceWithinNearSet(const M2Instance& inst, const glm::vec3& center,
+                                       float baseSq, float viewDist, float groundDist) const {
+    if (inst.moved) return true;
+    const float maxDistSq = m2InstanceMaxDistSq(
+        baseSq, inst.cachedEffectiveMaxDistSqFactor, inst.isGameObject,
+        M2_GAME_OBJECT_MIN_RENDER_DISTANCE, viewDist,
+        inst.cachedIsGroundDetail, groundDist);
+    const float pad = kNearSetSlack + inst.cachedPaddedRadius;
+    const float padSq = pad * pad;
+    const glm::vec3 d = inst.position - center;
+    const float distSq = glm::dot(d, d);
+    // Avoid sqrt for clearly-inside and clearly-outside instances:
+    // (a + b)^2 <= 2(a^2 + b^2).
+    if (distSq <= padSq || distSq <= maxDistSq) return true;
+    if (distSq > 2.0f * (maxDistSq + padSq)) return false;
+    const float reach = std::sqrt(maxDistSq) + pad;
+    return distSq <= reach * reach;
+}
+
+void M2Renderer::placeNewInstanceInNearSet(M2Instance& inst, size_t idx) {
+    const bool keepAll = instances.size() < kNearSetWorthwhile || skyMode_ || forceNoCull_;
+    if (keepAll || nearSetBaseDist_ <= 0.0f) {
+        inst.inNearSet = true;
+        fileKindIndices(inst, idx);
+        return;
+    }
+    const bool keep = instanceWithinNearSet(
+        inst, nearSetCenter_, nearSetBaseDist_ * nearSetBaseDist_,
+        nearSetViewDist_, nearSetGroundDist_);
+    inst.inNearSet = keep;
+    if (keep) {
+        inst.lastCullVisible = 1;
+        inst.hizPrevCulledFrames = 2;
+        fileKindIndices(inst, idx);
+    }
+}
+
 void M2Renderer::rebuildNearSet(const glm::vec3& camPos) {
     nearSetCenter_ = camPos;
     nearSetViewDist_ = cappedViewDistance();
     nearSetGroundDist_ = groundDetailMaxDistance_;
     nearSetDirty_.store(false, std::memory_order_relaxed);
-    nearSetAdded_ = 0;
 
     clearKindIndices();
     const bool keepAll = instances.size() < kNearSetWorthwhile || skyMode_ || forceNoCull_;
     const float baseSq = nearSetBaseDist_ * nearSetBaseDist_;
     for (size_t i = 0; i < instances.size(); ++i) {
         auto& inst = instances[i];
-        bool keep = keepAll || inst.moved;
-        if (!keep) {
-            const float reach = std::sqrt(m2InstanceMaxDistSq(
-                                    baseSq, inst.cachedEffectiveMaxDistSqFactor, inst.isGameObject,
-                                    M2_GAME_OBJECT_MIN_RENDER_DISTANCE, nearSetViewDist_,
-                                    inst.cachedIsGroundDetail, nearSetGroundDist_)) +
-                                kNearSetSlack + inst.cachedPaddedRadius;
-            const glm::vec3 d = inst.position - camPos;
-            keep = glm::dot(d, d) <= reach * reach;
-        }
+        const bool keep = keepAll ||
+            instanceWithinNearSet(inst, camPos, baseSq, nearSetViewDist_, nearSetGroundDist_);
         if (keep && !inst.inNearSet) {
             // Re-entering after being outside the cull dispatch: default to
             // visible and skip HiZ until the next cull result lands (~2 frames).

@@ -1199,6 +1199,11 @@ private:
     /// Bring the set up to date with the camera and with what has been removed.
     void refreshNearSet(const glm::vec3& camPos);
     void rebuildNearSet(const glm::vec3& camPos);
+    /// File a freshly appended instance into the active near set if it can be
+    /// seen from there, avoiding a full rebuild after streaming chunks arrive.
+    void placeNewInstanceInNearSet(M2Instance& inst, size_t idx);
+    bool instanceWithinNearSet(const M2Instance& inst, const glm::vec3& center,
+                               float baseSq, float viewDist, float groundDist) const;
     /// Note that an instance was moved by its owner, which keeps it in the set.
     void noteInstanceMoved(M2Instance& inst);
     /// Ask memory for an instance the loop will reach shortly. The near ones
@@ -1236,10 +1241,6 @@ private:
     // Renderer::update runs M2Renderer::update (which reads/clears this via
     // refreshNearSet) on frameWorkers() alongside main-thread work.
     std::atomic<bool> nearSetDirty_{true};
-    /// What is created goes in unasked. A tile streaming in brings thousands,
-    /// most of them far off, so past this many the set is built again.
-    static constexpr size_t kNearSetUnsorted = 1024;
-    size_t nearSetAdded_ = 0;
     uint64_t nearSetGeneration_ = 0;     ///< bumped whenever array positions change
     std::vector<uint32_t> shadowNearIndices_;
     glm::mat4 shadowNearMatrix_{0.0f};
