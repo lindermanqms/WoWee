@@ -48,6 +48,24 @@ std::vector<ShapeshiftForm> knownShapeshiftForms(uint8_t classId, const KnownSpe
     return out;
 }
 
+/// Which of `forms` the player is in, counting from one; zero for none.
+///
+/// `formField` is the shapeshift form field, numbered as in
+/// SpellShapeshiftForm.dbc. Dire Bear has a number of its own there and Bear's
+/// button here. Presences never reach that field: they are only auras.
+template <typename Auras>
+int activeShapeshiftForm(const std::vector<ShapeshiftForm>& forms, uint8_t formField,
+                         const Auras& auras) {
+    constexpr uint8_t kBear = 5, kDireBear = 8;
+    if (formField == kDireBear) formField = kBear;
+    for (size_t i = 0; i < forms.size(); ++i) {
+        bool active = formField != 0 && forms[i].formId == formField;
+        for (const auto& aura : auras) active = active || aura.spellId == forms[i].spellId;
+        if (active) return static_cast<int>(i) + 1;
+    }
+    return 0;
+}
+
 /// Whether cancelling this aura removes a voluntary shapeshift form.
 ///
 /// Warrior stances carry SPELL_ATTR1_NO_AURA_ICON and cannot be dropped except

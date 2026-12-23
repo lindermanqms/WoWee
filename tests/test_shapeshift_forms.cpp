@@ -98,6 +98,22 @@ TEST_CASE("every form has a distinct form id and spell", "[shapeshift]") {
     }
 }
 
+TEST_CASE("the active form is found by field or by aura", "[shapeshift]") {
+    struct Aura { uint32_t spellId; };
+    const std::vector<Aura> none;
+    const auto druid = allShapeshiftForms(kDruid);
+    // Field values from Spell.dbc, effect "mod shapeshift".
+    CHECK(activeShapeshiftForm(druid, 0, none) == 0);
+    CHECK(activeShapeshiftForm(druid, 5, none) == 1);  // Bear
+    CHECK(activeShapeshiftForm(druid, 8, none) == 1);  // Dire Bear, same button
+    CHECK(activeShapeshiftForm(druid, 4, none) == 2);  // Aquatic
+    CHECK(activeShapeshiftForm(druid, 1, none) == 3);  // Cat
+    CHECK(activeShapeshiftForm(druid, 3, none) == 4);  // Travel
+    CHECK(activeShapeshiftForm(druid, 2, none) == 6);  // Tree of Life
+    // A death knight's presence is an aura and leaves the field at zero.
+    CHECK(activeShapeshiftForm(allShapeshiftForms(6), 0, std::vector<Aura>{{48263}}) == 2);
+}
+
 TEST_CASE("a class with no stance bar has no forms", "[shapeshift]") {
     CHECK(allShapeshiftForms(kMage).empty());
     const std::set<uint32_t> known{wowee::game::SPELL_BEAR_FORM};

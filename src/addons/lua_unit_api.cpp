@@ -2622,7 +2622,6 @@ void registerUnitLuaAPI(lua_State* L) {
             int index = static_cast<int>(luaL_checknumber(L, 1));
             if (!gh || index < 1) { return luaReturnNil(L); }
             uint8_t classId = gh->getPlayerClass();
-            uint8_t currentForm = gh->getShapeshiftFormId();
 
             // The one table CastShapeshiftForm and GetNumShapeshiftForms
             // also read, filtered the same way. The bar walks
@@ -2633,7 +2632,8 @@ void registerUnitLuaAPI(lua_State* L) {
             const auto& fi = forms[static_cast<size_t>(index) - 1];
             lua_pushstring(L, fi.icon);                          // icon
             lua_pushstring(L, fi.name);                          // name
-            lua_pushboolean(L, currentForm == fi.formId ? 1 : 0); // isActive
+            lua_pushboolean(L, index == game::activeShapeshiftForm(  // isActive
+                forms, gh->getShapeshiftFormId(), gh->getPlayerAuras()));
             lua_pushboolean(L, 1);                               // isCastable
             return 4;
         }},

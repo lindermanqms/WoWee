@@ -12,12 +12,12 @@ namespace {
 // rather than adding one, so a druid who has learned it has two spells for one
 // slot; the bar shows Bear and casting it casts whichever the server accepts.
 const ShapeshiftForm kDruid[] = {
-    {.spellId = SPELL_BEAR_FORM,    .formId = 1,  .name = "Bear Form",         .icon = "Interface\\Icons\\Ability_Racial_BearForm"},
-    {.spellId = SPELL_AQUATIC_FORM, .formId = 2,  .name = "Aquatic Form",      .icon = "Interface\\Icons\\Ability_Druid_AquaticForm"},
-    {.spellId = SPELL_CAT_FORM,     .formId = 3,  .name = "Cat Form",          .icon = "Interface\\Icons\\Ability_Druid_CatForm"},
-    {.spellId = SPELL_TRAVEL_FORM,  .formId = 4,  .name = "Travel Form",       .icon = "Interface\\Icons\\Ability_Druid_TravelForm"},
+    {.spellId = SPELL_BEAR_FORM,    .formId = 5,  .name = "Bear Form",         .icon = "Interface\\Icons\\Ability_Racial_BearForm"},
+    {.spellId = SPELL_AQUATIC_FORM, .formId = 4,  .name = "Aquatic Form",      .icon = "Interface\\Icons\\Ability_Druid_AquaticForm"},
+    {.spellId = SPELL_CAT_FORM,     .formId = 1,  .name = "Cat Form",          .icon = "Interface\\Icons\\Ability_Druid_CatForm"},
+    {.spellId = SPELL_TRAVEL_FORM,  .formId = 3,  .name = "Travel Form",       .icon = "Interface\\Icons\\Ability_Druid_TravelForm"},
     {.spellId = SPELL_MOONKIN_FORM, .formId = 31, .name = "Moonkin Form",      .icon = "Interface\\Icons\\Spell_Nature_ForceOfNature"},
-    {.spellId = SPELL_TREE_OF_LIFE, .formId = 36, .name = "Tree of Life",      .icon = "Interface\\Icons\\Ability_Druid_TreeofLife"},
+    {.spellId = SPELL_TREE_OF_LIFE, .formId = 2,  .name = "Tree of Life",      .icon = "Interface\\Icons\\Ability_Druid_TreeofLife"},
     {.spellId = SPELL_FLIGHT_FORM,  .formId = 29, .name = "Flight Form",       .icon = "Interface\\Icons\\Ability_Druid_FlightForm"},
     {.spellId = SPELL_SWIFT_FLIGHT, .formId = 27, .name = "Swift Flight Form", .icon = "Interface\\Icons\\Ability_Druid_FlightForm"},
 };
