@@ -1123,6 +1123,7 @@ void M2Renderer::shutdown() {
     }
     instances.clear();
     spatialGrid.clear();
+    nearSetGrid_.clear();
     instanceIndexById.clear();
     instanceDedupMap_.clear();
     // Model and bone destruction above is deferred; drain it now while the

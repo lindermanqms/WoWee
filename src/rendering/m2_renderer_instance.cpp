@@ -60,6 +60,8 @@ void M2Renderer::setInstancePosition(uint32_t instanceId, const glm::vec3& posit
     // Incrementally update spatial grid
     refileBounds(spatialGrid, oldBoundsMin, oldBoundsMax,
                  inst.worldBoundsMin, inst.worldBoundsMax, instanceId);
+    nearSetGrid_.update(static_cast<uint32_t>(idxIt->second),
+                        inst.position.x, inst.position.y, isNearSetExtra(inst));
 }
 
 void M2Renderer::setInstanceFade(uint32_t instanceId, float alpha) {
@@ -249,6 +251,8 @@ void M2Renderer::setInstanceTransform(uint32_t instanceId, const glm::mat4& tran
     // Incrementally update spatial grid (remove old cells, add new cells)
     refileBounds(spatialGrid, oldBoundsMin, oldBoundsMax,
                  inst.worldBoundsMin, inst.worldBoundsMax, instanceId);
+    nearSetGrid_.update(static_cast<uint32_t>(idxIt->second),
+                        inst.position.x, inst.position.y, isNearSetExtra(inst));
     // No spatialIndexDirty_ = true - handled incrementally
 }
 
@@ -275,6 +279,7 @@ void M2Renderer::removeInstance(uint32_t instanceId) {
     destroyInstanceBones(inst, /*defer=*/true);
 
     forgetNearIndex(idx);
+    nearSetGrid_.eraseSwapRemove(static_cast<uint32_t>(idx));
 
     // Swap-remove: move last element to the hole and pop_back to avoid O(n) shift
     instanceIndexById.erase(instanceId);
@@ -398,6 +403,7 @@ void M2Renderer::clear() {
     pinnedModelIds_.clear();
     instances.clear();
     spatialGrid.clear();
+    nearSetGrid_.clear();
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
@@ -427,6 +433,7 @@ void M2Renderer::clearInstances() {
     for (auto& inst : instances) destroyInstanceBones(inst);
     instances.clear();
     spatialGrid.clear();
+    nearSetGrid_.clear();
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
@@ -487,6 +494,7 @@ void M2Renderer::fileKindIndices(const M2Instance& instance, size_t idx) {
 
 void M2Renderer::rebuildSpatialIndex() {
     spatialGrid.clear();
+    nearSetGrid_.clear();
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
@@ -512,6 +520,8 @@ void M2Renderer::rebuildSpatialIndex() {
         }
 
         insertBounds(spatialGrid, inst.worldBoundsMin, inst.worldBoundsMax, inst.id);
+        nearSetGrid_.insert(static_cast<uint32_t>(i),
+                            inst.position.x, inst.position.y, isNearSetExtra(inst));
     }
     spatialIndexDirty_ = false;
 }
@@ -1524,27 +1534,41 @@ void M2Renderer::recreatePipelines() {
 void M2Renderer::collectGrassClearings(float minX, float minY, float maxX, float maxY,
                                        std::vector<pipeline::GrassClearingSource>& out) const {
     constexpr float kEase = 4.0f;
-    for (const auto& inst : instances) {
+    constexpr float kMaxClearing = 3.0f;
+    constexpr float kMaxReach = kMaxClearing + kEase;
+
+    auto consider = [&](const M2Instance& inst) {
         // The ground detail IS the grass's kin - clutter clearing the ground
         // around clutter would eat the whole field.
-        if (inst.cachedIsGroundDetail) continue;
+        if (inst.cachedIsGroundDetail) return;
 
         // Footprint radius from the horizontal bounds, capped: a fence post
         // clears its foot, a wagon its wheelbase, and a tree its trunk - not
         // the shadow of its crown, or every forest would be bald.
         const float ex = inst.worldBoundsMax.x - inst.worldBoundsMin.x;
         const float ey = inst.worldBoundsMax.y - inst.worldBoundsMin.y;
-        const float clearing = std::clamp(0.35f * std::max(ex, ey), 0.4f, 3.0f);
+        const float clearing = std::clamp(0.35f * std::max(ex, ey), 0.4f, kMaxClearing);
         const float reach = clearing + kEase;
 
         const float cx = 0.5f * (inst.worldBoundsMin.x + inst.worldBoundsMax.x);
         const float cy = 0.5f * (inst.worldBoundsMin.y + inst.worldBoundsMax.y);
         if (cx + reach < minX || cx - reach > maxX ||
             cy + reach < minY || cy - reach > maxY) {
-            continue;
+            return;
         }
         out.push_back({cx, cy, cx, cy, clearing, kEase});
+    };
+
+    if (nearSetGrid_.size() != instances.size()) {
+        for (const auto& inst : instances) consider(inst);
+        return;
     }
+
+    const float pad = kMaxReach + M2NearSetGrid::kRadiusSlack;
+    nearSetGrid_.forEachInBox(minX - pad, minY - pad, maxX + pad, maxY + pad,
+                              [&](uint32_t slot) {
+                                  if (slot < instances.size()) consider(instances[slot]);
+                              });
 }
 
 } // namespace rendering
