@@ -7750,7 +7750,7 @@ void registerSystemLuaAPI(lua_State* L) {
             lua_pushnumber(L, ev.eventTime.fullYear());
             lua_pushnumber(L, ev.eventTime.hour);
             lua_pushnumber(L, ev.eventTime.minute);
-            constexpr uint32_t kFlagInvitesLocked = 0x1000;
+            constexpr uint32_t kFlagInvitesLocked = 0x010;  // CALENDAR_FLAG_INVITES_LOCKED
             lua_pushboolean(L, (ev.flags & kFlagInvitesLocked) ? 1 : 0);
             lua_pushboolean(L, 0);              // autoApprove
             lua_pushboolean(L, 0);              // pendingInvite
