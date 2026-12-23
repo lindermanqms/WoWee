@@ -12414,6 +12414,7 @@ void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons butt
                     if (auto* cb = widgets_.get(pressedWid_[i]);
                         cb && cb->enabled && cb->objectType == "CheckButton") {
                         cb->checked = !cb->checked;
+                        widgets_.markDrawOrderDirty();
                     }
                     callFrameScript(pressedWid_[i], "PreClick", b.name);
                     callFrameScript(pressedWid_[i], "OnClick", b.name);
