@@ -119,18 +119,13 @@ void EntitySpawner::processAsyncCreatureResults(bool unlimited) {
 
         // Only actual GPU uploads count toward the per-tick budget.
         if (modelUploads >= maxUploadsThisTick) {
-            // Re-queue this result - it needs a GPU upload but we're at budget.
-            // Push a new pending spawn so it's retried next frame.
-            pendingCreatureSpawnGuids_.erase(result.guid);
-            creatureSpawnRetryDeadlines_.erase(result.guid);
-            PendingCreatureSpawn s{};
-            s.guid = result.guid;
-            s.displayId = result.displayId;
-            s.x = result.x; s.y = result.y; s.z = result.z;
-            s.orientation = result.orientation;
-            s.scale = result.scale;
-            pendingCreatureSpawns_.push_back(s);
-            pendingCreatureSpawnGuids_.insert(result.guid);
+            // It needs a GPU upload but we're at budget. Put it back as a load that
+            // has already finished: queueing the spawn again instead threw the
+            // parsed model away and read, parsed and decoded it all over.
+            asyncCreatureDisplayLoads_.insert(result.displayId);
+            std::promise<PreparedCreatureModel> ready;
+            ready.set_value(std::move(result));
+            it = std::next(asyncCreatureLoads_.insert(it, AsyncCreatureLoad{ready.get_future()}));
             continue;
         }
 
