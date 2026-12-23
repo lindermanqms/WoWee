@@ -2011,7 +2011,7 @@ int lua_Tooltip_SetText(lua_State* L) {
 /// what it does. ActionButton_SetTooltip asks for this and checks the answer -
 /// `if (GameTooltip:SetAction(self.action))` - so returning nothing meant
 /// every action button fell to its "no tooltip" branch.
-static bool fillItemTooltipById(wowee::ui::Widget* w, game::GameHandler* gh,
+static bool fillItemTooltipById(lua_State* L, wowee::ui::Widget* w, game::GameHandler* gh,
                                 uint32_t itemId);
 static bool fillItemTooltipById(lua_State* L, game::GameHandler* gh,
                                 uint32_t itemId);
@@ -2325,7 +2325,7 @@ int lua_Tooltip_SetLFGCompletionReward(lua_State* L) {
         return 1;
     }
     const uint32_t itemId = reward.items[static_cast<size_t>(index) - 1].itemId;
-    lua_pushboolean(L, itemId && fillItemTooltipById(w, gh, itemId) ? 1 : 0);
+    lua_pushboolean(L, itemId && fillItemTooltipById(L, w, gh, itemId) ? 1 : 0);
     return 1;
 }
 
@@ -2663,7 +2663,7 @@ static void appendItemStats(wowee::ui::Widget* w, const game::ItemQueryResponseD
 /// gh is what turns the name into a tooltip: the ItemDef in a bag slot carries
 /// the name and the quality, and everything a player actually reads a tooltip
 /// for lives in the item cache behind it.
-static void fillItemTooltip(wowee::ui::Widget* w, const game::ItemDef& item,
+static void fillItemTooltip(lua_State* L, wowee::ui::Widget* w, const game::ItemDef& item,
                             game::GameHandler* gh) {
     w->isTooltip = true;
     // A setter that finds something to say also shows the tooltip. That is
@@ -2805,7 +2805,7 @@ static void appendItemStats(wowee::ui::Widget* w, const game::ItemQueryResponseD
 /// there is one quality colour table and one idea of what an item tooltip looks
 /// like. False when the cache has not heard of the item yet, which is the same
 /// answer an empty bag slot gives.
-static bool fillItemTooltipById(wowee::ui::Widget* w, game::GameHandler* gh,
+static bool fillItemTooltipById(lua_State* L, wowee::ui::Widget* w, game::GameHandler* gh,
                                 uint32_t itemId) {
     if (!w || !gh || itemId == 0) return false;
     const auto* info = gh->getItemInfo(itemId);
@@ -2815,7 +2815,7 @@ static bool fillItemTooltipById(wowee::ui::Widget* w, game::GameHandler* gh,
     def.name    = info->name;
     def.quality = static_cast<game::ItemQuality>(info->quality);
     def.subclassName = info->subclassName;
-    fillItemTooltip(w, def, gh);
+    fillItemTooltip(L, w, def, gh);
     return true;
 }
 
@@ -2867,7 +2867,7 @@ static bool fillItemTooltipById(lua_State* L, game::GameHandler* gh,
     // and OnTooltipSetItem has to fire, or everything hanging off that script
     // is skipped for exactly those items - the shift-key comparison first
     // among them, which reads the item back through GetItem().
-    if (fillItemTooltipById(w, gh, itemId)) {
+    if (fillItemTooltipById(L, w, gh, itemId)) {
         noteTooltipItem(L, itemId);
         fireTooltipSetItem(L);
         return true;
@@ -3111,7 +3111,7 @@ int lua_Tooltip_SetInventoryItem(lua_State* L) {
     // GetItemInfo has arrived for, and answering nothing there would be worse
     // than answering briefly.
     if (!fillItemTooltipById(L, gh, s.item.itemId)) {
-        fillItemTooltip(w, s.item, gh);
+        fillItemTooltip(L, w, s.item, gh);
         noteTooltipItem(L, s.item.itemId);
         fireTooltipSetItem(L);
     } else {
@@ -3237,7 +3237,7 @@ int lua_Tooltip_SetBagItem(lua_State* L) {
     // GetItemInfo has arrived for, and answering nothing there would be worse
     // than answering briefly.
     if (!fillItemTooltipById(L, gh, s.item.itemId)) {
-        fillItemTooltip(w, s.item, gh);
+        fillItemTooltip(L, w, s.item, gh);
         noteTooltipItem(L, s.item.itemId);
         fireTooltipSetItem(L);
     }
