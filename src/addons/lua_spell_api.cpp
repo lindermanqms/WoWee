@@ -346,7 +346,10 @@ static int lua_UnitAura(lua_State* L, bool wantBuff) {
 
     const std::vector<game::AuraSlot>* auras = nullptr;
     if (uidStr == "player")      auras = &gh->getPlayerAuras();
-    else if (uidStr == "target") auras = &gh->getTargetAuras();
+    else if (uidStr == "target") {
+        // The last target's auras outlive it, and nobody has them once it goes.
+        if (gh->getTargetGuid() != 0) auras = &gh->getTargetAuras();
+    }
     else {
         // Try party/raid/focus via GUID lookup in unitAurasCache
         uint64_t guid = resolveUnitGuid(gh, uidStr);
