@@ -1826,8 +1826,8 @@ void CombatHandler::togglePvp() {
     auto entity = owner_.getEntityManager().getEntity(owner_.getPlayerGuid());
     bool currentlyPvp = false;
     if (entity) {
-        // UNIT_FIELD_FLAGS (index 59), bit 0x1000 = UNIT_FLAG_PVP
-        currentlyPvp = (entity->getField(59) & 0x00001000) != 0;
+        const uint16_t flagsIdx = fieldIndex(UF::UNIT_FIELD_FLAGS);
+        currentlyPvp = flagsIdx != 0xFFFF && (entity->getField(flagsIdx) & 0x00001000u) != 0;
     }
     if (currentlyPvp) {
         owner_.addSystemChatMessage("PvP flag disabled.");

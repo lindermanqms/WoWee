@@ -2983,9 +2983,8 @@ void registerSocialLuaAPI(lua_State* L) {
             bool on = false;
             if (gh) {
                 if (auto e = gh->getEntityManager().getEntity(gh->getPlayerGuid())) {
-                    // UNIT_FIELD_FLAGS index 59, bit 0x1000 = UNIT_FLAG_PVP,
-                    // read the same way CombatHandler::togglePvp reads it.
-                    on = (e->getField(59) & 0x00001000u) != 0;
+                    const uint16_t flagsIdx = game::fieldIndex(game::UF::UNIT_FIELD_FLAGS);
+                    on = flagsIdx != 0xFFFF && (e->getField(flagsIdx) & 0x00001000u) != 0;
                 }
             }
             lua_pushnumber(L, on ? 1 : 0);   // the menu compares it against 1 and 0
@@ -2998,7 +2997,8 @@ void registerSocialLuaAPI(lua_State* L) {
                                                  : (lua_toboolean(L, 1) != 0);
             bool on = false;
             if (auto e = gh->getEntityManager().getEntity(gh->getPlayerGuid())) {
-                on = (e->getField(59) & 0x00001000u) != 0;
+                const uint16_t flagsIdx = game::fieldIndex(game::UF::UNIT_FIELD_FLAGS);
+                on = flagsIdx != 0xFFFF && (e->getField(flagsIdx) & 0x00001000u) != 0;
             }
             // The client can only toggle, so only toggle when it would land on
             // what was asked for - otherwise SetPVP(1) while already flagged
