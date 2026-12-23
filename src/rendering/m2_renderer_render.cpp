@@ -797,6 +797,7 @@ void M2Renderer::prepareRender(uint32_t frameIndex, const Camera& camera) {
 // buffer. render() consumes the completed output left in this frame slot from
 // its previous use; this dispatch produces results for the slot's next reuse.
 void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, const Camera& camera) {
+    finishCullUpload();  // nothing left over from a frame that was cut short
     refreshNearSet(camera.getPosition());
     if (!cullPipeline_ || instances.empty()) return;
 
@@ -905,7 +906,9 @@ void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, c
     auto* input = static_cast<CullInstanceGPU*>(cullInputMapped_[frameIndex]);
     if (input || submittedIds) {
         const float viewDistance = cappedViewDistance();
-        const auto upload = [&](uint32_t begin, uint32_t end) {
+        // By value: this outlives the function.
+        const auto upload = [this, input, submittedIds, viewDistance, maxRenderDistanceSq](
+                                uint32_t begin, uint32_t end) {
         for (uint32_t i = begin; i < end; i++) {
             prefetchInstance(nearIndices_, i);
             const auto& inst = instances[nearIndices_[i]];
@@ -951,16 +954,20 @@ void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, c
         }
         };
         // The instances are scattered over the whole area's array, so this is
-        // mostly waiting for memory, which several cores do at once.
-        const uint32_t parts = numInstances >= 2048 ? 4 : 1;
-        std::future<void> others[3];
-        for (uint32_t p = 1; p < parts; ++p) {
-            others[p - 1] = core::ThreadPool::frameWorkers().submit([&upload, p, parts, numInstances]() {
-                upload(numInstances * p / parts, numInstances * (p + 1) / parts);
-            });
+        // mostly waiting for memory, which several cores do at once. This
+        // thread does not wait with them: the shadow pass comes next and only
+        // reads the instances too. The GPU sees none of it until the frame is
+        // submitted, and finishCullUpload comes before that.
+        if (numInstances >= 2048) {
+            const auto parts = static_cast<uint32_t>(cullUploads_.size());
+            for (uint32_t p = 0; p < parts; ++p) {
+                cullUploads_[p] = core::ThreadPool::frameWorkers().submit([upload, p, parts, numInstances]() {
+                    upload(numInstances * p / parts, numInstances * (p + 1) / parts);
+                });
+            }
+        } else {
+            upload(0, numInstances);
         }
-        upload(0, numInstances / parts);
-        for (auto& f : others) if (f.valid()) f.get();
     }
 
     // --- Dispatch compute shader ---
@@ -1007,6 +1014,12 @@ void M2Renderer::dispatchCullCompute(VkCommandBuffer cmd, uint32_t frameIndex, c
     dep.bufferMemoryBarrierCount = 1;
     dep.pBufferMemoryBarriers = &barrier;
     cmdPipelineBarrier2(cmd, dep);
+}
+
+void M2Renderer::finishCullUpload() {
+    for (auto& f : cullUploads_) {
+        if (f.valid()) f.get();
+    }
 }
 
 void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const Camera& camera) {

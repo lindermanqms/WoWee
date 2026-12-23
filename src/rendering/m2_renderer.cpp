@@ -1107,6 +1107,7 @@ void M2Renderer::invalidateCullOutput(uint32_t frameIndex) {
 void M2Renderer::shutdown() {
     LOG_INFO("Shutting down M2 renderer...");
     if (!vkCtx_) return;
+    finishCullUpload();
 
     vkDeviceWaitIdle(vkCtx_->getDevice());
     VkDevice device = vkCtx_->getDevice();

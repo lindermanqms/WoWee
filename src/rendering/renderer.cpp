@@ -1365,6 +1365,9 @@ void Renderer::beginFrame() {
     if (renderGraph_) {
         renderGraph_->execute(currentCmd);
     }
+    // The cull upload ran alongside those. Everything from here on may write to
+    // the instances it reads.
+    if (m2Renderer) m2Renderer->finishCullUpload();
 
     // --- Begin render pass ---
     // Select framebuffer: PP off-screen target or swapchain (§4.3 - PostProcessPipeline)
