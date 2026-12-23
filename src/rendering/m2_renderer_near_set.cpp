@@ -103,6 +103,12 @@ void M2Renderer::rebuildNearSet(const glm::vec3& camPos) {
             const glm::vec3 d = inst.position - camPos;
             keep = glm::dot(d, d) <= reach * reach;
         }
+        if (keep && !inst.inNearSet) {
+            // Re-entering after being outside the cull dispatch: default to
+            // visible and skip HiZ until the next cull result lands (~2 frames).
+            inst.lastCullVisible = 1;
+            inst.hizPrevCulledFrames = 2;
+        }
         inst.inNearSet = keep;
         if (keep) fileKindIndices(inst, i);
     }
