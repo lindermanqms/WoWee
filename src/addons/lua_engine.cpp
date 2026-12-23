@@ -1261,6 +1261,14 @@ int lua_ScrollFrame_SetScrollChild(lua_State* L) {
     // goes, and moving it would be overriding the file rather than filling in
     // for it.
     if (childId != 0) {
+        // It belongs to the scroll frame from here on. One made without a
+        // parent kept to the screen's scale, and drew at twice its size.
+        if (auto* child = tree->get(childId); child && child->parent != id) {
+            std::erase_if(child->anchors, [](const wowee::ui::Anchor& a) { return a.relativeTo == 0; });
+            tree->setParent(childId, id);
+            lua_pushvalue(L, 1);
+            lua_setfield(L, 2, "__parent");
+        }
         if (auto* child = tree->get(childId); child && child->anchors.empty()) {
             wowee::ui::Anchor at;
             at.point = "TOPLEFT";
