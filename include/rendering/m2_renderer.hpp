@@ -1237,9 +1237,6 @@ private:
     /// far off to be drawn still throws a shadow into view at a low sun.
     void refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float shadowRadius);
     std::vector<uint32_t> nearIndices_;
-    std::vector<uint32_t> nearSetPrev_;
-    std::vector<uint32_t> nearSetStamp_;
-    uint32_t nearSetStampValue_ = 0;
     M2NearSetGrid nearSetGrid_;
     /// The view the instances were last updated for; particles outside it are
     /// simulated but not written out.
