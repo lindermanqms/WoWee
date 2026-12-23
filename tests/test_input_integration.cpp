@@ -204,6 +204,15 @@ TEST_CASE_METHOD(Integration, "Real edit boxes accept layout text and Return or 
     truth("sent == 2");
 }
 
+TEST_CASE_METHOD(Integration, "Edit boxes that set each other's text do not multiply their events", "[input][lua]") {
+    run("boxes, fired = {}, 0; for i = 1, 4 do boxes[i] = CreateFrame('EditBox') "
+        "boxes[i]:SetScript('OnTextChanged', function() fired = fired + 1 "
+        "for j = 1, 4 do boxes[j]:SetText(tostring(fired)) end end) end; boxes[1]:SetText('x')");
+    for (int frame = 0; frame < 10; ++frame) lua.dispatchOnUpdate(0.016f);
+    // One, then four a frame. It used to be four to the tenth.
+    truth("fired > 1 and fired <= 40");
+}
+
 TEST_CASE_METHOD(Integration, "Real wheel handlers own fractional UI travel and camera keeps fractional zoom", "[input][lua][camera][O8]") {
     run(R"lua(
         scroll = CreateFrame('Frame', 'IntegrationWheel', UIParent)

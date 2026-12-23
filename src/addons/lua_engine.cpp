@@ -5107,6 +5107,15 @@ static void queueTextChanged(lua_State* L, int frameIndex) {
     lua_getglobal(L, "__WoweePendingTextChanged");
     if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
     const int n = static_cast<int>(lua_objlen(L, -1));
+    // Once a frame each, however often its text was set. ElvUI's colour picker
+    // has four boxes that each set all four: queued per call, that was four
+    // times as many handlers every frame until the client stopped.
+    for (int i = 1; i <= n; ++i) {
+        lua_rawgeti(L, -1, i);
+        const bool queued = lua_rawequal(L, -1, abs) != 0;
+        lua_pop(L, 1);
+        if (queued) { lua_pop(L, 1); return; }
+    }
     lua_pushvalue(L, abs);
     lua_rawseti(L, -2, n + 1);
     lua_pop(L, 1);
