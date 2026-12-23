@@ -1467,9 +1467,16 @@ void registerSpellLuaAPI(lua_State* L) {
         }},
                 {"IsAutoRepeatSpell", [](lua_State* L) -> int {
             auto* gh = getGameHandler(L);
-            const char* name = luaL_optstring(L, 1, "");
             const uint32_t active = gh ? gh->getAutoRepeatSpellId() : 0;
-            lua_pushboolean(L, active != 0 && gh->getSpellName(active) == name);
+            if (active == 0) { lua_pushboolean(L, 0); return 1; }
+            if (lua_isstring(L, 1) && !lua_isnumber(L, 1)) {
+                const char* name = lua_tostring(L, 1);
+                lua_pushboolean(L, name && gh->getSpellName(active) == name);
+                return 1;
+            }
+            // Also accept (spellBookSlot, bookType) and spellId (used by
+            // LibActionButton-1.0: IsAutoRepeatSpell(slot, "spell")).
+            lua_pushboolean(L, spellIdForCall(L, gh) == active);
             return 1;
         }},
                 {"CastShapeshiftForm", [](lua_State* L) -> int {
