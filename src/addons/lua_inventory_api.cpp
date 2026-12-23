@@ -3132,9 +3132,9 @@ static int lua_LootSlotIsItem(lua_State* L) {
 // IsFishingLoot() → whether this came out of the water
 static int lua_IsFishingLoot(lua_State* L) {
     auto* gh = getGameHandler(L);
-    // LOOT_TYPE_FISHING, as the server sends it.
+    // LOOT_FISHING = 3 (2 is LOOT_PICKPOCKETING) in LootMgr.h.
     const bool fishing = gh && gh->isLootWindowOpen() &&
-                         gh->getCurrentLoot().lootType == 2;
+                         gh->getCurrentLoot().lootType == 3;
     lua_pushboolean(L, fishing ? 1 : 0);
     return 1;
 }
