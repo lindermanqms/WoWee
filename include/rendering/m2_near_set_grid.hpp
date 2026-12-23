@@ -22,6 +22,9 @@ class M2NearSetGrid {
 public:
     static constexpr float kCellSize = 64.0f;
     static constexpr float kRadiusSlack = 32.0f;
+    // Clamp world coordinates well below int32_t * kCellSize to avoid UB in
+    // float-to-int conversion for degenerate matrices or corrupt inputs.
+    static constexpr float kMaxCoord = 1.0e6f;
     static constexpr uint32_t kNoPos = std::numeric_limits<uint32_t>::max();
 
     struct CellKey {
@@ -41,7 +44,8 @@ public:
     };
 
     static int32_t toCell(float v) {
-        return static_cast<int32_t>(std::floor(v / kCellSize));
+        const float clamped = (v < -kMaxCoord) ? -kMaxCoord : ((v > kMaxCoord) ? kMaxCoord : v);
+        return static_cast<int32_t>(std::floor(clamped / kCellSize));
     }
 
     void clear() {
@@ -129,7 +133,9 @@ public:
     void forEachInBox(float minX, float minY, float maxX, float maxY, Func&& fn) const {
         if (!std::isfinite(minX) || !std::isfinite(minY) ||
             !std::isfinite(maxX) || !std::isfinite(maxY) ||
-            minX > maxX || minY > maxY) {
+            minX > maxX || minY > maxY ||
+            minX < -kMaxCoord || maxX > kMaxCoord ||
+            minY < -kMaxCoord || maxY > kMaxCoord) {
             return;
         }
         const int32_t x0 = toCell(minX);

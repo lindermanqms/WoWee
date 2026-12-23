@@ -228,7 +228,9 @@ void M2Renderer::refreshShadowNearSet(const glm::mat4& lightSpaceMatrix, float s
                 minY = std::min(minY, wy);
                 maxY = std::max(maxY, wy);
             }
-            if (boundsOk && minX <= maxX && minY <= maxY) {
+            constexpr float kMaxShadowBoxExtent = 2048.0f;
+            if (boundsOk && minX <= maxX && minY <= maxY &&
+                (maxX - minX) <= kMaxShadowBoxExtent && (maxY - minY) <= kMaxShadowBoxExtent) {
                 const float pad = M2NearSetGrid::kRadiusSlack * 1.5f;
                 nearSetGrid_.forEachInBox(
                     minX - pad, minY - pad, maxX + pad, maxY + pad,
