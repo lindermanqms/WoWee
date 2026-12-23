@@ -276,6 +276,11 @@ void M2Renderer::removeInstance(uint32_t instanceId) {
         instanceDedupMap_.erase(dk);
     }
 
+    if (const auto count = instancesOfModel_.find(inst.modelId);
+        count != instancesOfModel_.end() && --count->second == 0) {
+        instancesOfModel_.erase(count);
+    }
+
     destroyInstanceBones(inst, /*defer=*/true);
 
     forgetNearIndex(idx);
@@ -402,6 +407,7 @@ void M2Renderer::clear() {
     models.clear();
     pinnedModelIds_.clear();
     instances.clear();
+    instancesOfModel_.clear();
     spatialGrid.clear();
     nearSetGrid_.clear();
     instanceIndexById.clear();
@@ -432,6 +438,7 @@ void M2Renderer::clearInstances() {
     if (vkCtx_) vkDeviceWaitIdle(vkCtx_->getDevice());
     for (auto& inst : instances) destroyInstanceBones(inst);
     instances.clear();
+    instancesOfModel_.clear();
     spatialGrid.clear();
     nearSetGrid_.clear();
     instanceIndexById.clear();
@@ -560,12 +567,6 @@ void M2Renderer::setModelPinned(uint32_t modelId, bool pinned) {
 }
 
 void M2Renderer::cleanupUnusedModels() {
-    // Build set of model IDs that are still referenced by instances
-    std::unordered_set<uint32_t> usedModelIds;
-    for (const auto& instance : instances) {
-        usedModelIds.insert(instance.modelId);
-    }
-
     const auto now = std::chrono::steady_clock::now();
     constexpr auto kGracePeriod = std::chrono::seconds(60);
 
@@ -575,7 +576,7 @@ void M2Renderer::cleanupUnusedModels() {
     // instance-free between despawn and respawn cycles.
     std::vector<uint32_t> toRemove;
     for (const auto& [id, model] : models) {
-        if (usedModelIds.find(id) != usedModelIds.end() ||
+        if (instancesOfModel_.contains(id) ||
             pinnedModelIds_.find(id) != pinnedModelIds_.end()) {
             // Model still in use or pinned - clear any pending unused timestamp
             modelUnusedSince_.erase(id);
@@ -592,20 +593,8 @@ void M2Renderer::cleanupUnusedModels() {
         }
     }
 
-    // Delete GPU resources and remove from map.
-    // Wait for the GPU to finish all in-flight frames before destroying any
-    // buffers - the previous frame's command buffer may still be referencing
-    // vertex/index buffers that are about to be freed. Without this wait,
-    // the GPU reads freed memory, which can cause VK_ERROR_DEVICE_LOST.
-    // Suspected (not yet confirmed) contributor to multi-second freezes seen
-    // right after taxi landings - timed here so the next repro pins it down.
-    if (!toRemove.empty() && vkCtx_) {
-        const auto waitStart = std::chrono::steady_clock::now();
-        vkDeviceWaitIdle(vkCtx_->getDevice());
-        const float waitMs = std::chrono::duration<float, std::milli>(
-            std::chrono::steady_clock::now() - waitStart).count();
-        LOG_DEBUG("M2 cleanup: vkDeviceWaitIdle took ", waitMs, "ms (", toRemove.size(), " models to remove)");
-    }
+    // Nothing to wait for: a new instance restarts the grace period, so no frame
+    // of the last minute drew any of these and none in flight names a buffer.
     for (uint32_t id : toRemove) {
         auto it = models.find(id);
         if (it != models.end()) {

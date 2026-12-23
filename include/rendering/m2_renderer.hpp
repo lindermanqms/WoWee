@@ -980,6 +980,9 @@ private:
     // Grace period for model cleanup: track when a model first became instanceless.
     // Models are only evicted after 60 seconds with no instances.
     std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> modelUnusedSince_;
+    // How many instances each model has. Counted as they come and go: asking all
+    // hundred thousand of them every five seconds was an 11 ms frame.
+    std::unordered_map<uint32_t, uint32_t> instancesOfModel_;
     std::unordered_set<uint32_t> pinnedModelIds_;
     // Model IDs evicted by cleanupUnusedModels() since the last drain. Owners that
     // cache "already uploaded" model IDs (e.g. TerrainManager) reconcile against

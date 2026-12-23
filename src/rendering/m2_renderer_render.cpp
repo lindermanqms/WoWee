@@ -181,6 +181,7 @@ uint32_t M2Renderer::createInstance(uint32_t modelId, const glm::vec3& position,
     // object's scale comes from the server and is only known here.
     censusInstance(instance);
     instances.push_back(instance);
+    ++instancesOfModel_[instance.modelId];
     size_t idx = instances.size() - 1;
     placeNewInstanceInNearSet(instances[idx], idx);
     instanceIndexById[instance.id] = idx;
@@ -262,6 +263,7 @@ uint32_t M2Renderer::createInstanceWithMatrix(uint32_t modelId, const glm::mat4&
     // object's scale comes from the server and is only known here.
     censusInstance(instance);
     instances.push_back(instance);
+    ++instancesOfModel_[instance.modelId];
     size_t idx = instances.size() - 1;
     placeNewInstanceInNearSet(instances[idx], idx);
     instanceIndexById[instance.id] = idx;

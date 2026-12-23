@@ -1122,6 +1122,7 @@ void M2Renderer::shutdown() {
         destroyInstanceBones(inst);
     }
     instances.clear();
+    instancesOfModel_.clear();
     spatialGrid.clear();
     nearSetGrid_.clear();
     instanceIndexById.clear();
