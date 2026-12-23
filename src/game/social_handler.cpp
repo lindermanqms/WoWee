@@ -3732,6 +3732,7 @@ void SocialHandler::handleLfgPlayerInfo(network::Packet& packet) {
             item.itemId        = packet.readUInt32();
             item.displayInfoId = packet.readUInt32();
             item.count         = packet.readUInt32();
+            owner_.ensureItemInfo(item.itemId);
             r.items.push_back(item);
         }
         lfgRewards_.push_back(std::move(r));

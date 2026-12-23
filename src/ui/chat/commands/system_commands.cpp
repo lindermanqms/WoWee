@@ -76,6 +76,17 @@ public:
             am->fireEvent("UPDATE_CHAT_WINDOWS");
             am->fireEvent("PLAYER_LOGIN");
             am->fireEvent("PLAYER_ENTERING_WORLD");
+            {
+                const auto& rewards = ctx.gameHandler.getLfgRewards();
+                if (!rewards.empty()) {
+                    for (const auto& r : rewards) {
+                        for (const auto& item : r.items) ctx.gameHandler.ensureItemInfo(item.itemId);
+                    }
+                    am->fireEvent("LFG_UPDATE_RANDOM_INFO");
+                } else {
+                    ctx.gameHandler.requestLfgPlayerLockInfo();
+                }
+            }
             game::MessageChatData rlMsg;
             rlMsg.type = game::ChatType::SYSTEM;
             rlMsg.language = game::ChatLanguage::UNIVERSAL;
