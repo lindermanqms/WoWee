@@ -1160,7 +1160,14 @@ void MovementHandler::handleForceMoveFlagChange(network::Packet& packet, const c
 
     if (!owner_.getSocket()) return;
     if (wireOpcode(ackOpcode) == 0xFFFF) return;
-    owner_.getSocket()->send(buildForceAck(ackOpcode, counter));
+    auto ack = buildForceAck(ackOpcode, counter);
+    // All but the gravity pair end in whether it was put on or taken off. The
+    // server threw the short packet away, and never saw us accept the change.
+    if (ackOpcode != Opcode::CMSG_MOVE_GRAVITY_DISABLE_ACK &&
+        ackOpcode != Opcode::CMSG_MOVE_GRAVITY_ENABLE_ACK) {
+        ack.writeUInt32(set ? 1u : 0u);
+    }
+    owner_.getSocket()->send(ack);
 }
 
 void MovementHandler::handleMoveSetCollisionHeight(network::Packet& packet) {
