@@ -2198,7 +2198,12 @@ void registerActionLuaAPI(lua_State* L) {
                 {"IsAttackSpell",           lua_IsAttackSpell},
                 {"IsConsumableSpell",       lua_AnswerNo},
                 {"IsCurrentItem",           lua_AnswerNo},
-                {"UnitIsPVPSanctuary",      lua_AnswerNo},
+                {"UnitIsPVPSanctuary", [](lua_State* L) -> int {
+            // UNIT_BYTE2_FLAG_SANCTUARY (0x08) in UNIT_FIELD_BYTES_2 byte 1 on WotLK 3.0.3+;
+            // PLAYER_FLAGS 0x10000 on Classic/TBC (renamed PLAYER_FLAGS_UNK16 in WotLK).
+            lua_pushboolean(L, unitHasPvpByte2Flag(L, 0x08u, 0x00010000u) ? 1 : 0);
+            return 1;
+        }},
                 {"MouselookStop",           lua_MouselookStop},
                 {"SetOverrideBinding",      lua_SetOverrideBinding},
                 {"SetOverrideBindingSpell", lua_SetOverrideBindingSpell},

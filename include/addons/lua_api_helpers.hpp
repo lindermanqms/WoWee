@@ -984,6 +984,28 @@ int pushCombatLogCurrent(lua_State* L);
 /// and is then copied.
 uint32_t arenaTeamIdAtIndex(game::GameHandler* gh, int index);
 
+/// Check a PvP state flag that moved from PLAYER_FLAGS (Classic/TBC) to
+/// UNIT_FIELD_BYTES_2 byte 1 (WotLK 3.0.3+):
+///   - FFA PvP:   byte2 bit 0x04 (UNIT_BYTE2_FLAG_FFA_PVP), legacy PLAYER_FLAGS 0x80
+///   - Sanctuary: byte2 bit 0x08 (UNIT_BYTE2_FLAG_SANCTUARY), legacy PLAYER_FLAGS 0x10000
+inline bool unitHasPvpByte2Flag(lua_State* L, uint8_t byte2Bit, uint32_t legacyPlayerFlag) {
+    auto* gh = getGameHandler(L);
+    const char* uid = luaL_optstring(L, 1, "player");
+    if (!gh || !uid) return false;
+    std::string uidStr(uid);
+    toLowerInPlace(uidStr);
+    const uint64_t guid = resolveUnitGuid(gh, uidStr);
+    if (guid == 0) return false;
+    auto entity = gh->getEntityManager().getEntity(guid);
+    if (!entity) return false;
+    const uint16_t bytes2Idx = game::fieldIndex(game::UF::UNIT_FIELD_BYTES_2);
+    if (bytes2Idx != 0xFFFF) {
+        return (((entity->getField(bytes2Idx) >> 8) & 0xFFu) & byte2Bit) != 0;
+    }
+    const uint16_t pfIdx = game::fieldIndex(game::UF::PLAYER_FLAGS);
+    return pfIdx != 0xFFFF && (entity->getField(pfIdx) & legacyPlayerFlag) != 0;
+}
+
 // One Lua global called with the arguments already pushed, its one result
 // left as a string. Empty when the global is not a function or raised.
 inline std::string callGlobal(lua_State* L, const char* name, int nargs) {

@@ -2691,17 +2691,9 @@ void registerUnitLuaAPI(lua_State* L) {
             return 1;
         }},
                 {"UnitIsPVPFreeForAll", [](lua_State* L) -> int {
-            auto* gh = getGameHandler(L);
-            const char* uid = luaL_optstring(L, 1, "player");
-            if (!gh) { return luaReturnFalse(L); }
-            uint64_t guid = resolveUnitGuid(gh, std::string(uid));
-            if (guid == 0) { return luaReturnFalse(L); }
-            auto entity = gh->getEntityManager().getEntity(guid);
-            if (!entity) { return luaReturnFalse(L); }
-            // FFA PvP is PLAYER_FLAGS bit 0x80, NOT UNIT_FIELD_FLAGS bit 0x00080000
-            // (which is UNIT_FLAG_PACIFIED - would flag pacified mobs as FFA-PVP).
-            uint32_t pf = entity->getField(game::fieldIndex(game::UF::PLAYER_FLAGS));
-            lua_pushboolean(L, (pf & 0x00000080) ? 1 : 0);
+            // UNIT_BYTE2_FLAG_FFA_PVP (0x04) in UNIT_FIELD_BYTES_2 byte 1 on WotLK 3.0.3+;
+            // PLAYER_FLAGS 0x80 on Classic/TBC (renamed PLAYER_FLAGS_UNK7 in WotLK).
+            lua_pushboolean(L, unitHasPvpByte2Flag(L, 0x04u, 0x00000080u) ? 1 : 0);
             return 1;
         }},
                 // The honour panel prints "(Rank N)" from the second return
