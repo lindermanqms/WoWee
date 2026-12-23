@@ -12670,6 +12670,8 @@ static void serializeLuaString(lua_State* L, int idx, std::string& out) {
 }
 
 static void serializeLuaNumber(double v, std::string& out) {
+    if (std::isnan(v)) { out += "0/0"; return; }
+    if (!std::isfinite(v)) { out += v > 0.0 ? "1/0" : "-1/0"; return; }
     char buf[64];
     snprintf(buf, sizeof(buf), "%.17g", v);
     out += buf;
