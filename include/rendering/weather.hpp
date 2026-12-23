@@ -142,7 +142,7 @@ private:
     VkDescriptorSet sets_[FRAMES] = {};
     AllocatedBuffer groundBuffer_[FRAMES];
     std::unique_ptr<VkTexture> textures_[3];
-    bool texturesTried_ = false;
+    float textureRetryIn_ = 0.0f;
     bool ready_ = false;
 
     float time_ = 0.0f;

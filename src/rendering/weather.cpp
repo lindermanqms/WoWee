@@ -133,16 +133,23 @@ bool Weather::loadTextures(pipeline::AssetManager& assets) {
         "textures\\Weather\\SnowFlake01.blp"};
     VkDevice device = vkCtx->getDevice();
     for (int t = 0; t < 3; ++t) {
+        if (textures_[t] && textures_[t]->isValid()) continue;
         auto image = assets.loadTexture(kPaths[t]);
-        textures_[t] = std::make_unique<VkTexture>();
-        if (!image.isValid() || !textures_[t]->uploadBLP(*vkCtx, image)) {
+        auto tex = std::make_unique<VkTexture>();
+        if (!image.isValid() || !tex->uploadBLP(*vkCtx, image)) {
+            tex->destroy(device, vkCtx->getAllocator());
             LOG_WARNING("Weather: could not load ", kPaths[t]);
             return false;
         }
-        textures_[t]->createSampler(device, VK_FILTER_LINEAR, VK_FILTER_LINEAR,
-                                    VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+        tex->createSampler(device, VK_FILTER_LINEAR, VK_FILTER_LINEAR,
+                           VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+        textures_[t] = std::move(tex);
     }
 
+    if (descriptorPool_) {
+        vkDestroyDescriptorPool(device, descriptorPool_, nullptr);
+        descriptorPool_ = VK_NULL_HANDLE;
+    }
     VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, FRAMES},
                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * 3}};
     VkDescriptorPoolCreateInfo poolCI{};
@@ -158,7 +165,11 @@ bool Weather::loadTextures(pipeline::AssetManager& assets) {
         alloc.descriptorPool = descriptorPool_;
         alloc.descriptorSetCount = 1;
         alloc.pSetLayouts = &setLayout_;
-        if (vkAllocateDescriptorSets(device, &alloc, &sets_[f]) != VK_SUCCESS) return false;
+        if (vkAllocateDescriptorSets(device, &alloc, &sets_[f]) != VK_SUCCESS) {
+            vkDestroyDescriptorPool(device, descriptorPool_, nullptr);
+            descriptorPool_ = VK_NULL_HANDLE;
+            return false;
+        }
 
         VkDescriptorBufferInfo ground{groundBuffer_[f].buffer, 0, VK_WHOLE_SIZE};
         VkDescriptorImageInfo images[3];
@@ -192,9 +203,14 @@ void Weather::recreatePipelines() {
 void Weather::update(const Camera& camera, float deltaTime, pipeline::AssetManager* assets,
                      const GroundQuery& groundAt) {
     if (!enabled || weatherType == Type::NONE || !vkCtx) return;
-    if (!texturesTried_ && assets) {
-        texturesTried_ = true;
-        ready_ = loadTextures(*assets);
+    if (!ready_ && assets) {
+        if (textureRetryIn_ > 0.0f) {
+            textureRetryIn_ -= deltaTime;
+        }
+        if (textureRetryIn_ <= 0.0f) {
+            ready_ = loadTextures(*assets);
+            if (!ready_) textureRetryIn_ = 5.0f;
+        }
     }
     // Wrapped where a float still resolves a drop's fall to a hundredth of a
     // yard. Every drop jumps once each ten minutes, between two frames.
@@ -277,7 +293,8 @@ void Weather::shutdown() {
     pipelineLayout_ = VK_NULL_HANDLE;
     if (setLayout_) vkDestroyDescriptorSetLayout(device, setLayout_, nullptr);
     setLayout_ = VK_NULL_HANDLE;
-    ready_ = texturesTried_ = false;
+    ready_ = false;
+    textureRetryIn_ = 0.0f;
     vkCtx = nullptr;
 }
 
