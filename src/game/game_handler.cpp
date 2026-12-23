@@ -217,6 +217,7 @@ void GameHandler::disconnect() {
 }
 
 void GameHandler::resetDbcCaches() {
+    ++dbcCacheEpoch_;
     spellNameCacheLoaded_ = false;
     spellNameCache_.clear();
     skillLineDbcLoaded_ = false;

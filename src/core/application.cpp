@@ -973,6 +973,8 @@ bool Application::initialize() {
                 auto spellIconPaths  = std::make_shared<std::unordered_map<uint32_t, std::string>>();
                 auto spellIconIds    = std::make_shared<std::unordered_map<uint32_t, uint32_t>>();
                 auto loaded          = std::make_shared<bool>(false);
+                auto seenEpoch       = std::make_shared<uint64_t>(gameHandler->dbcCacheEpoch());
+                auto* ghPtr          = gameHandler.get();
                 auto* am = assetManager.get();
                 // Shared, because two resolvers now read these maps and either
                 // may be asked first. Left inside the spell resolver, a
@@ -981,12 +983,16 @@ bool Application::initialize() {
                 // nothing, which is the sort of thing that only shows up when
                 // the tabs happen to be built first.
                 auto ensureLoaded = std::make_shared<std::function<void()>>(
-                    [spellIconPaths, spellIconIds, loaded, am]() {
+                    [spellIconPaths, spellIconIds, loaded, seenEpoch, ghPtr, am]() {
+                    if (ghPtr->dbcCacheEpoch() != *seenEpoch) {
+                        *seenEpoch = ghPtr->dbcCacheEpoch();
+                        *loaded = false;
+                        spellIconPaths->clear();
+                        spellIconIds->clear();
+                    }
                     if (!am || !am->isInitialized() || *loaded) return;
-                    // Initialised, not merely present: loadDBC answers nullptr
-                    // before the assets are up, and latching on that left both
-                    // tables empty for the rest of the session.
-                    *loaded = true;
+                    // Only latch loaded once Spell.dbc actually loads; otherwise
+                    // a transient failure leaves both tables empty all session.
                     pipeline::loadSpellIconPaths(am, *spellIconPaths);
                     auto spellDbc = am->loadDBC("Spell.dbc");
                     const auto* spellL = pipeline::getActiveDBCLayout() ? pipeline::getActiveDBCLayout()->getLayout("Spell") : nullptr;
@@ -1009,6 +1015,7 @@ bool Application::initialize() {
                             uint32_t iconId = spellDbc->getUInt32(i, iconField);
                             if (id > 0 && iconId > 0) (*spellIconIds)[id] = iconId;
                         }
+                        if (!spellIconPaths->empty() && !spellIconIds->empty()) *loaded = true;
                     }
                 });
 
@@ -1037,17 +1044,21 @@ bool Application::initialize() {
             {
                 auto iconNames = std::make_shared<std::unordered_map<uint32_t, std::string>>();
                 auto loaded    = std::make_shared<bool>(false);
+                auto seenEpoch = std::make_shared<uint64_t>(gameHandler->dbcCacheEpoch());
+                auto* ghPtr    = gameHandler.get();
                 auto* am = assetManager.get();
-                gameHandler->setItemIconPathResolver([iconNames, loaded, am](uint32_t displayInfoId) -> std::string {
+                gameHandler->setItemIconPathResolver([iconNames, loaded, seenEpoch, ghPtr, am](uint32_t displayInfoId) -> std::string {
                     if (!am || displayInfoId == 0) return {};
+                    if (ghPtr->dbcCacheEpoch() != *seenEpoch) {
+                        *seenEpoch = ghPtr->dbcCacheEpoch();
+                        *loaded = false;
+                        iconNames->clear();
+                    }
                     if (!*loaded && am->isInitialized()) {
-                        // Initialised, not merely present: loadDBC answers
-                        // nullptr before the assets are up, and latching on
-                        // that left this table empty for the session.
-                        *loaded = true;
                         auto dbc = am->loadDBC("ItemDisplayInfo.dbc");
                         const auto* dispL = pipeline::getActiveDBCLayout() ? pipeline::getActiveDBCLayout()->getLayout("ItemDisplayInfo") : nullptr;
                         if (dbc && dbc->isLoaded()) {
+                            *loaded = true;
                             uint32_t iconField = dispL ? (*dispL)["InventoryIcon"] : 5;
                             for (uint32_t i = 0; i < dbc->getRecordCount(); i++) {
                                 uint32_t id = dbc->getUInt32(i, 0); // field 0 = ID
@@ -1071,14 +1082,21 @@ bool Application::initialize() {
                 struct SpellCostEntry { uint32_t manaCost = 0; uint8_t powerType = 0; uint32_t manaCostPct = 0; };
                 auto spellCostMap = std::make_shared<std::unordered_map<uint32_t, SpellCostEntry>>();
                 auto loaded = std::make_shared<bool>(false);
+                auto seenEpoch = std::make_shared<uint64_t>(gameHandler->dbcCacheEpoch());
+                auto* ghPtr = gameHandler.get();
                 auto* am = assetManager.get();
-                gameHandler->setSpellDataResolver([castTimeMap, rangeMap, spellCastIdx, spellRangeIdx, spellCostMap, loaded, am](uint32_t spellId) -> game::GameHandler::SpellDataInfo {
+                gameHandler->setSpellDataResolver([castTimeMap, rangeMap, spellCastIdx, spellRangeIdx, spellCostMap, loaded, seenEpoch, ghPtr, am](uint32_t spellId) -> game::GameHandler::SpellDataInfo {
                     if (!am) return {};
+                    if (ghPtr->dbcCacheEpoch() != *seenEpoch) {
+                        *seenEpoch = ghPtr->dbcCacheEpoch();
+                        *loaded = false;
+                        castTimeMap->clear();
+                        rangeMap->clear();
+                        spellCastIdx->clear();
+                        spellRangeIdx->clear();
+                        spellCostMap->clear();
+                    }
                     if (!*loaded && am->isInitialized()) {
-                        // Initialised, not merely present: loadDBC answers
-                        // nullptr before the assets are up, and latching on
-                        // that left this table empty for the session.
-                        *loaded = true;
                         // Load SpellCastTimes.dbc
                         auto ctDbc = am->loadDBC("SpellCastTimes.dbc");
                         if (ctDbc && ctDbc->isLoaded()) {
@@ -1132,6 +1150,7 @@ bool Application::initialize() {
                                 uint32_t mp = (mpF < fc) ? sDbc->getUInt32(i, mpF) : 0;
                                 if (mc > 0 || mp > 0) (*spellCostMap)[id] = {.manaCost = mc, .powerType = pt, .manaCostPct = mp};
                             }
+                            *loaded = true;
                         }
                         LOG_INFO("SpellDataResolver: loaded ", spellCastIdx->size(), " cast indices, ",
                                  spellRangeIdx->size(), " range indices");
@@ -1163,19 +1182,24 @@ bool Application::initialize() {
             {
                 auto propNames   = std::make_shared<std::unordered_map<int32_t, std::string>>();
                 auto propLoaded  = std::make_shared<bool>(false);
+                auto seenEpoch   = std::make_shared<uint64_t>(gameHandler->dbcCacheEpoch());
+                auto* ghPtr      = gameHandler.get();
                 auto* amPtr = assetManager.get();
-                gameHandler->setRandomPropertyNameResolver([propNames, propLoaded, amPtr](int32_t id) -> std::string {
+                gameHandler->setRandomPropertyNameResolver([propNames, propLoaded, seenEpoch, ghPtr, amPtr](int32_t id) -> std::string {
                     if (!amPtr || id == 0) return {};
-                    // Initialised, not merely present: loadDBC answers nullptr
-                    // before the assets are up, and latching on that left the
-                    // suffix names empty for the rest of the session.
+                    if (ghPtr->dbcCacheEpoch() != *seenEpoch) {
+                        *seenEpoch = ghPtr->dbcCacheEpoch();
+                        *propLoaded = false;
+                        propNames->clear();
+                    }
                     if (!*propLoaded && amPtr->isInitialized()) {
-                        *propLoaded = true;
                         // Both DBCs carry the display name ("of the Bear" / "of Strength") as
                         // the first string column, field 1, across classic/tbc/wotlk/turtle.
                         constexpr uint32_t kNameField = 1;
+                        bool loadedAny = false;
                         // ItemRandomProperties.dbc: ID=0, Name=1 (positive IDs)
                         if (auto dbc = amPtr->loadDBC("ItemRandomProperties.dbc"); dbc && dbc->isLoaded()) {
+                            loadedAny = true;
                             for (uint32_t r = 0; r < dbc->getRecordCount(); ++r) {
                                 int32_t rid = static_cast<int32_t>(dbc->getUInt32(r, 0));
                                 std::string name = dbc->getString(r, kNameField);
@@ -1184,12 +1208,14 @@ bool Application::initialize() {
                         }
                         // ItemRandomSuffix.dbc: ID=0, Name=1 - keyed as negative IDs
                         if (auto dbc = amPtr->loadDBC("ItemRandomSuffix.dbc"); dbc && dbc->isLoaded()) {
+                            loadedAny = true;
                             for (uint32_t r = 0; r < dbc->getRecordCount(); ++r) {
                                 int32_t rid = static_cast<int32_t>(dbc->getUInt32(r, 0));
                                 std::string name = dbc->getString(r, kNameField);
                                 if (!name.empty() && rid > 0) (*propNames)[-rid] = name;
                             }
                         }
+                        if (loadedAny) *propLoaded = true;
                     }
                     auto it = propNames->find(id);
                     return (it != propNames->end()) ? it->second : std::string{};

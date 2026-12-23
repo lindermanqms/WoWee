@@ -3248,7 +3248,6 @@ void SpellHandler::loadSpellNameCache() const {
     // caller can reach this before they are. Marking it loaded here
     // meant one early call disabled this file for the whole session.
     if (!am || !am->isInitialized()) return;
-    owner_.spellNameCacheLoadedRef() = true;
 
     auto dbc = am->loadDBC("Spell.dbc");
     if (!dbc || !dbc->isLoaded()) {
@@ -3260,6 +3259,7 @@ void SpellHandler::loadSpellNameCache() const {
         LOG_WARNING("Trainer: Spell.dbc has too few fields (", dbc->getFieldCount(), ")");
         return;
     }
+    owner_.spellNameCacheLoadedRef() = true;
 
     const auto* spellL = pipeline::getActiveDBCLayout() ? pipeline::getActiveDBCLayout()->getLayout("Spell") : nullptr;
 
@@ -3598,10 +3598,10 @@ void SpellHandler::loadSkillLineAbilityDbc() {
     // caller can reach this before they are. Marking it loaded here
     // meant one early call disabled this file for the whole session.
     if (!am || !am->isInitialized()) return;
-    owner_.skillLineAbilityLoadedRef() = true;
 
     auto slaDbc = am->loadDBC("SkillLineAbility.dbc");
     if (slaDbc && slaDbc->isLoaded()) {
+        owner_.skillLineAbilityLoadedRef() = true;
         const auto* slaL = pipeline::getActiveDBCLayout() ? pipeline::getActiveDBCLayout()->getLayout("SkillLineAbility") : nullptr;
         const uint32_t slaSkillField = slaL ? (*slaL)["SkillLineID"] : 1;
         const uint32_t slaSpellField = slaL ? (*slaL)["SpellID"]     : 2;
@@ -3634,13 +3634,13 @@ void SpellHandler::loadSkillLineAbilityDbc() {
 const std::string& SpellHandler::getSpellFocusName(uint32_t focusId) {
     static const std::string kEmpty;
     if (!spellFocusDbcLoaded_) {
-        spellFocusDbcLoaded_ = true;
         auto* am = owner_.services().assetManager;
         if (am && am->isInitialized()) {
             auto dbc = am->loadDBC("SpellFocusObject.dbc");
             // Layout is stable across expansions: ID(0) + Name locstring
             // whose English text sits at field 1.
             if (dbc && dbc->isLoaded() && dbc->getFieldCount() >= 2) {
+                spellFocusDbcLoaded_ = true;
                 for (uint32_t i = 0; i < dbc->getRecordCount(); ++i) {
                     uint32_t id = dbc->getUInt32(i, 0);
                     std::string name = dbc->getString(i, 1);
@@ -3658,7 +3658,6 @@ const std::string& SpellHandler::getSpellFocusName(uint32_t focusId) {
 const std::string& SpellHandler::getTotemCategoryName(uint32_t categoryId) {
     static const std::string kEmpty;
     if (!totemCategoryDbcLoaded_) {
-        totemCategoryDbcLoaded_ = true;
         auto* am = owner_.services().assetManager;
         if (am && am->isInitialized()) {
             // TBC/WotLK only - absent in Vanilla, where totem failures carry
@@ -3666,6 +3665,7 @@ const std::string& SpellHandler::getTotemCategoryName(uint32_t categoryId) {
             auto dbc = am->loadDBC("TotemCategory.dbc");
             // ID(0) + Name locstring whose English text sits at field 1.
             if (dbc && dbc->isLoaded() && dbc->getFieldCount() >= 2) {
+                totemCategoryDbcLoaded_ = true;
                 for (uint32_t i = 0; i < dbc->getRecordCount(); ++i) {
                     uint32_t id = dbc->getUInt32(i, 0);
                     std::string name = dbc->getString(i, 1);
