@@ -4286,6 +4286,10 @@ void Application::update(float deltaTime) {
         float ruMs = std::chrono::duration<float, std::milli>(
             std::chrono::steady_clock::now() - rendererUpdateStart).count();
         noteStageTime("renderer->update", ruMs);
+        const auto& stages = renderer->getLastUpdateStages();
+        noteStageTime("renderer->update/terrain", stages.terrain);
+        noteStageTime("renderer->update/characters", stages.characters);
+        noteStageTime("renderer->update/doodad wait", stages.doodadWait);
         if (ruMs > 50.0f) {
             LOG_WARNING("SLOW update stage 'renderer->update': ", ruMs, "ms");
         }

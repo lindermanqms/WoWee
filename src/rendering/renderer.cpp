@@ -1964,6 +1964,7 @@ void Renderer::update(float deltaTime) {
     }
 
     auto updateStart = std::chrono::steady_clock::now();
+    updateStages_ = {};
     lastDeltaTime_ = deltaTime;
 
     if (wmoRenderer) wmoRenderer->resetQueryStats();
@@ -2143,6 +2144,7 @@ void Renderer::update(float deltaTime) {
         terrainManager->update(*camera, deltaTime);
         float terrMs = std::chrono::duration<float, std::milli>(
             std::chrono::steady_clock::now() - terrStart).count();
+        updateStages_.terrain = terrMs;
         if (terrMs > 50.0f) {
             LOG_WARNING("SLOW terrainManager->update: ", terrMs, "ms");
         }
@@ -2271,9 +2273,14 @@ void Renderer::update(float deltaTime) {
     }
 
     // Update character animations (runs in parallel with M2 animation above)
+    const auto sinceMs = [](std::chrono::steady_clock::time_point from) {
+        return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
+    };
+    const auto charactersStart = std::chrono::steady_clock::now();
     if (characterRenderer && camera) {
         characterRenderer->update(deltaTime, camera->getPosition());
     }
+    updateStages_.characters = sinceMs(charactersStart);
 
     // Update AudioEngine (cleanup finished sounds, etc.)
     audio::AudioEngine::instance().update(deltaTime);
@@ -2285,11 +2292,13 @@ void Renderer::update(float deltaTime) {
     // rebuilt them, producing a SIGSEGV in M2Renderer::gatherCandidates. Keep
     // the useful overlap with character animation and audio above, but finish
     // structural M2 work before any main-thread collision query.
+    const auto doodadWaitStart = std::chrono::steady_clock::now();
     if (m2AnimLaunched) {
         try { m2AnimFuture.get(); }
         catch (const std::exception& e) { LOG_ERROR("M2 animation worker: ", e.what()); }
         m2AnimLaunched = false;
     }
+    updateStages_.doodadWait = sinceMs(doodadWaitStart);
 
     // Footsteps: age visual prints, then let authored footfall events add new ones.
     if (footprintRenderer) footprintRenderer->update(deltaTime);

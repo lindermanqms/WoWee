@@ -224,6 +224,10 @@ public:
     double getLastUpdateMs() const { return lastUpdateMs; }
     double getLastRenderMs() const { return lastRenderMs; }
     double getLastCameraUpdateMs() const { return lastCameraUpdateMs; }
+    /// Where the last update() went, for the frame log. The wait is what is
+    /// left of the doodad worker once the characters are done.
+    struct UpdateStages { float terrain = 0, characters = 0, doodadWait = 0; };
+    const UpdateStages& getLastUpdateStages() const { return updateStages_; }
     double getLastTerrainRenderMs() const { return lastTerrainRenderMs; }
     double getLastWMORenderMs() const { return lastWMORenderMs; }
     double getLastM2RenderMs() const { return lastM2RenderMs; }
@@ -656,6 +660,7 @@ private:
     double lastUpdateMs = 0.0;
     double lastRenderMs = 0.0;
     double lastCameraUpdateMs = 0.0;
+    UpdateStages updateStages_;
     double lastTerrainRenderMs = 0.0;
     double lastWMORenderMs = 0.0;
     double lastM2RenderMs = 0.0;
