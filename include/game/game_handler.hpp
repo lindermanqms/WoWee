@@ -3990,6 +3990,18 @@ public:
             default:         return {};
         }
     }
+    /// True when AreaTable.dbc flags allow flying in this area
+    /// (AREA_FLAG_OUTLAND set and AREA_FLAG_NO_FLY_ZONE clear).
+    bool isAreaFlyable(uint32_t areaId) const {
+        if (areaId == 0) return false;
+        (void)getAreaName(areaId);
+        auto it = areaPvpCache_.find(areaId);
+        if (it == areaPvpCache_.end()) return false;
+        constexpr uint32_t kAreaFlagOutland   = 0x00000400u;
+        constexpr uint32_t kAreaFlagNoFlyZone = 0x20000000u;
+        return (it->second.flags & kAreaFlagOutland) != 0 &&
+               (it->second.flags & kAreaFlagNoFlyZone) == 0;
+    }
     struct OnlineItemInfo {
         uint32_t entry = 0;
         uint32_t stackCount = 1;

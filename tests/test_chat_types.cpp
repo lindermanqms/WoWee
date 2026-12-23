@@ -59,6 +59,8 @@ TEST_CASE("The types the player sends keep the values they always had",
     REQUIRE(static_cast<int>(ChatType::RAID_WARNING) == 0x28);
 }
 
+#include <set>
+
 TEST_CASE("Every value in the enum is distinct", "[chat][wire]") {
     // Two names on one byte would make the second unreachable, and the
     // compiler says nothing about it.
@@ -92,5 +94,45 @@ TEST_CASE("Every value in the enum is distinct", "[chat][wire]") {
             INFO("index " << i << " and " << j << " share value " << all[i]);
             REQUIRE(all[i] != all[j]);
         }
+    }
+}
+
+TEST_CASE("chatTypeIndexFromName returns unique 1-based indices", "[chat][lua]") {
+    using wowee::game::chatTypeIndexFromName;
+    REQUIRE(chatTypeIndexFromName(nullptr) == 0);
+    REQUIRE(chatTypeIndexFromName("") == 0);
+    REQUIRE(chatTypeIndexFromName("NONEXISTENT_CHAT_TYPE") == 0);
+
+    REQUIRE(chatTypeIndexFromName("SYSTEM") == static_cast<int>(ChatType::SYSTEM) + 1);
+    REQUIRE(chatTypeIndexFromName("SAY") == static_cast<int>(ChatType::SAY) + 1);
+    REQUIRE(chatTypeIndexFromName("PARTY_LEADER") == static_cast<int>(ChatType::PARTY_LEADER) + 1);
+
+    const char* names[] = {
+        "SYSTEM", "SAY", "PARTY", "RAID", "GUILD", "OFFICER", "YELL",
+        "WHISPER", "WHISPER_FOREIGN", "WHISPER_INFORM", "EMOTE", "TEXT_EMOTE",
+        "MONSTER_SAY", "MONSTER_PARTY", "MONSTER_YELL", "MONSTER_WHISPER", "MONSTER_EMOTE",
+        "CHANNEL", "CHANNEL_JOIN", "CHANNEL_LEAVE", "CHANNEL_LIST",
+        "CHANNEL_NOTICE", "CHANNEL_NOTICE_USER", "AFK", "DND", "IGNORED",
+        "SKILL", "LOOT", "MONEY", "OPENING", "TRADESKILLS", "PET_INFO",
+        "COMBAT_MISC_INFO", "COMBAT_XP_GAIN", "COMBAT_HONOR_GAIN", "COMBAT_FACTION_CHANGE",
+        "BG_SYSTEM_NEUTRAL", "BG_SYSTEM_ALLIANCE", "BG_SYSTEM_HORDE",
+        "RAID_LEADER", "RAID_WARNING", "RAID_BOSS_EMOTE", "RAID_BOSS_WHISPER",
+        "FILTERED", "BATTLEGROUND", "BATTLEGROUND_LEADER", "RESTRICTED",
+        "ACHIEVEMENT", "GUILD_ACHIEVEMENT", "PARTY_LEADER",
+        "REPLY", "TARGETICONS",
+        "CHANNEL1", "CHANNEL2", "CHANNEL3", "CHANNEL4", "CHANNEL5",
+        "CHANNEL6", "CHANNEL7", "CHANNEL8", "CHANNEL9", "CHANNEL10",
+        "BN_WHISPER", "BN_WHISPER_INFORM", "BN_CONVERSATION",
+        "BN_CONVERSATION_NOTICE", "BN_CONVERSATION_LIST",
+        "BN_ALERT", "BN_BROADCAST", "BN_BROADCAST_INFORM",
+        "BN_INLINE_TOAST_ALERT", "BN_INLINE_TOAST_BROADCAST",
+        "BN_INLINE_TOAST_BROADCAST_INFORM", "BN_INLINE_TOAST_CONVERSATION",
+    };
+    std::set<int> seen;
+    for (const char* name : names) {
+        const int idx = chatTypeIndexFromName(name);
+        INFO("name = " << name << ", idx = " << idx);
+        REQUIRE(idx > 0);
+        REQUIRE(seen.insert(idx).second);
     }
 }

@@ -1261,6 +1261,13 @@ void registerSocialLuaAPI(lua_State* L) {
                 gh->turnInPetition(gh->getPetitionInfo().petitionGuid);
             return 0;
         }},
+                // TurnInGuildCharter() - HandleTurnInPetitionOpcode handles
+                // guild charters and arena petitions identically by guid.
+                {"TurnInGuildCharter", [](lua_State* L) -> int {
+            if (auto* gh = getGameHandler(L))
+                gh->turnInPetition(gh->getPetitionInfo().petitionGuid);
+            return 0;
+        }},
                 // --- The guild registrar ---
                 //
                 // Reachable since PETITION_SHOWLIST started firing an event,

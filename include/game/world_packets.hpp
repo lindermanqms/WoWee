@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <map>
 #include <unordered_map>
@@ -744,6 +745,91 @@ enum class ChatType : uint8_t {
     // set, so nothing on the wire is missing for it either.
     PARTY_LEADER = 0x33,
 };
+
+/// 1-based chat type index matching FrameXML's ChatTypeInfo keys (GetChatTypeIndex).
+/// Wire types map directly to static_cast<int>(ChatType::*) + 1; client-only
+/// ChatTypeInfo entries get distinct indices past the wire range so addons like
+/// ElvUI (chatTypeIndexToName[GetChatTypeIndex(t)] = t) never collide.
+/// Returns 0 for unknown names.
+inline int chatTypeIndexFromName(const char* name) {
+    if (!name || !*name) return 0;
+    struct Entry { const char* name; int index; };
+    static constexpr Entry kEntries[] = {
+        {"SYSTEM", static_cast<int>(ChatType::SYSTEM) + 1},
+        {"SAY", static_cast<int>(ChatType::SAY) + 1},
+        {"PARTY", static_cast<int>(ChatType::PARTY) + 1},
+        {"RAID", static_cast<int>(ChatType::RAID) + 1},
+        {"GUILD", static_cast<int>(ChatType::GUILD) + 1},
+        {"OFFICER", static_cast<int>(ChatType::OFFICER) + 1},
+        {"YELL", static_cast<int>(ChatType::YELL) + 1},
+        {"WHISPER", static_cast<int>(ChatType::WHISPER) + 1},
+        {"WHISPER_FOREIGN", static_cast<int>(ChatType::WHISPER_FOREIGN) + 1},
+        {"WHISPER_INFORM", static_cast<int>(ChatType::WHISPER_INFORM) + 1},
+        {"EMOTE", static_cast<int>(ChatType::EMOTE) + 1},
+        {"TEXT_EMOTE", static_cast<int>(ChatType::TEXT_EMOTE) + 1},
+        {"MONSTER_SAY", static_cast<int>(ChatType::MONSTER_SAY) + 1},
+        {"MONSTER_PARTY", static_cast<int>(ChatType::MONSTER_PARTY) + 1},
+        {"MONSTER_YELL", static_cast<int>(ChatType::MONSTER_YELL) + 1},
+        {"MONSTER_WHISPER", static_cast<int>(ChatType::MONSTER_WHISPER) + 1},
+        {"MONSTER_EMOTE", static_cast<int>(ChatType::MONSTER_EMOTE) + 1},
+        {"CHANNEL", static_cast<int>(ChatType::CHANNEL) + 1},
+        {"CHANNEL_JOIN", static_cast<int>(ChatType::CHANNEL_JOIN) + 1},
+        {"CHANNEL_LEAVE", static_cast<int>(ChatType::CHANNEL_LEAVE) + 1},
+        {"CHANNEL_LIST", static_cast<int>(ChatType::CHANNEL_LIST) + 1},
+        {"CHANNEL_NOTICE", static_cast<int>(ChatType::CHANNEL_NOTICE) + 1},
+        {"CHANNEL_NOTICE_USER", static_cast<int>(ChatType::CHANNEL_NOTICE_USER) + 1},
+        {"AFK", static_cast<int>(ChatType::AFK) + 1},
+        {"DND", static_cast<int>(ChatType::DND) + 1},
+        {"IGNORED", static_cast<int>(ChatType::IGNORED) + 1},
+        {"SKILL", static_cast<int>(ChatType::SKILL) + 1},
+        {"LOOT", static_cast<int>(ChatType::LOOT) + 1},
+        {"MONEY", static_cast<int>(ChatType::MONEY) + 1},
+        {"OPENING", static_cast<int>(ChatType::OPENING) + 1},
+        {"TRADESKILLS", static_cast<int>(ChatType::TRADESKILLS) + 1},
+        {"PET_INFO", static_cast<int>(ChatType::PET_INFO) + 1},
+        {"COMBAT_MISC_INFO", static_cast<int>(ChatType::COMBAT_MISC_INFO) + 1},
+        {"COMBAT_XP_GAIN", static_cast<int>(ChatType::COMBAT_XP_GAIN) + 1},
+        {"COMBAT_HONOR_GAIN", static_cast<int>(ChatType::COMBAT_HONOR_GAIN) + 1},
+        {"COMBAT_FACTION_CHANGE", static_cast<int>(ChatType::COMBAT_FACTION_CHANGE) + 1},
+        {"BG_SYSTEM_NEUTRAL", static_cast<int>(ChatType::BG_SYSTEM_NEUTRAL) + 1},
+        {"BG_SYSTEM_ALLIANCE", static_cast<int>(ChatType::BG_SYSTEM_ALLIANCE) + 1},
+        {"BG_SYSTEM_HORDE", static_cast<int>(ChatType::BG_SYSTEM_HORDE) + 1},
+        {"RAID_LEADER", static_cast<int>(ChatType::RAID_LEADER) + 1},
+        {"RAID_WARNING", static_cast<int>(ChatType::RAID_WARNING) + 1},
+        {"RAID_BOSS_EMOTE", static_cast<int>(ChatType::RAID_BOSS_EMOTE) + 1},
+        {"RAID_BOSS_WHISPER", static_cast<int>(ChatType::RAID_BOSS_WHISPER) + 1},
+        {"FILTERED", static_cast<int>(ChatType::FILTERED) + 1},
+        {"BATTLEGROUND", static_cast<int>(ChatType::BATTLEGROUND) + 1},
+        {"BATTLEGROUND_LEADER", static_cast<int>(ChatType::BATTLEGROUND_LEADER) + 1},
+        {"RESTRICTED", static_cast<int>(ChatType::RESTRICTED) + 1},
+        {"ACHIEVEMENT", static_cast<int>(ChatType::ACHIEVEMENT) + 1},
+        {"GUILD_ACHIEVEMENT", static_cast<int>(ChatType::GUILD_ACHIEVEMENT) + 1},
+        {"PARTY_LEADER", static_cast<int>(ChatType::PARTY_LEADER) + 1},
+        // Client-only ChatTypeInfo entries from interface/framexml/chatframe.lua.
+        {"REPLY", 0x35},
+        {"TARGETICONS", 0x36},
+        {"CHANNEL1", 0x37}, {"CHANNEL2", 0x38}, {"CHANNEL3", 0x39},
+        {"CHANNEL4", 0x3A}, {"CHANNEL5", 0x3B}, {"CHANNEL6", 0x3C},
+        {"CHANNEL7", 0x3D}, {"CHANNEL8", 0x3E}, {"CHANNEL9", 0x3F},
+        {"CHANNEL10", 0x40},
+        {"BN_WHISPER", 0x41},
+        {"BN_WHISPER_INFORM", 0x42},
+        {"BN_CONVERSATION", 0x43},
+        {"BN_CONVERSATION_NOTICE", 0x44},
+        {"BN_CONVERSATION_LIST", 0x45},
+        {"BN_ALERT", 0x46},
+        {"BN_BROADCAST", 0x47},
+        {"BN_BROADCAST_INFORM", 0x48},
+        {"BN_INLINE_TOAST_ALERT", 0x49},
+        {"BN_INLINE_TOAST_BROADCAST", 0x4A},
+        {"BN_INLINE_TOAST_BROADCAST_INFORM", 0x4B},
+        {"BN_INLINE_TOAST_CONVERSATION", 0x4C},
+    };
+    for (const auto& entry : kEntries) {
+        if (std::strcmp(entry.name, name) == 0) return entry.index;
+    }
+    return 0;
+}
 
 /**
  * Chat language IDs
