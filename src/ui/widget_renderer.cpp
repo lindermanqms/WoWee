@@ -362,6 +362,10 @@ void WidgetRenderer::sizeFontStringWidget(Widget* w) {
     const bool spansX = anchorsSpanAxis(w->anchors, true);
     const bool spansY = anchorsSpanAxis(w->anchors, false);
     if (spansX && spansY) return;
+    // Held between two sides with a height of its own: the anchors say how wide
+    // and the text wraps in that. Sized from its text it ran on past the panel,
+    // as the resolution page's description did.
+    if (spansX && !w->autoSized && w->height > 0.0f) return;
 
     // The size the draw will use, not a flat twelve.
     //
