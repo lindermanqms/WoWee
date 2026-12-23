@@ -499,7 +499,8 @@ private:
     static constexpr uint32_t SEC_POST      = 6;  // water + weather + effects (worker 4)
     static constexpr uint32_t SEC_IMGUI     = 7;  // ImGui (main thread, non-FSR only)
     static constexpr uint32_t SEC_M2_EFFECTS = 8; // smoke, particles, ribbons (worker 5)
-    static constexpr uint32_t NUM_SECONDARIES = 9;
+    static constexpr uint32_t SEC_WMO_BLENDED = 9; // windows (worker 1, after SEC_WMO)
+    static constexpr uint32_t NUM_SECONDARIES = 10;
     static constexpr uint32_t NUM_WORKERS = 6;
 
     // Per-worker command pools (thread-safe: one pool per thread)

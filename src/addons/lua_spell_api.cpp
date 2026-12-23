@@ -1504,7 +1504,15 @@ void registerSpellLuaAPI(lua_State* L) {
                 // framexml_lua_override_check exists to catch exactly that.
                 {"GetShapeshiftForm", [](lua_State* L) -> int {
             auto* gh = getGameHandler(L);
-            lua_pushnumber(L, gh ? gh->getShapeshiftFormId() : 0);
+            // Which button of the stance bar is lit, not the form's own number:
+            // battle stance is 1 here and 17 in the field.
+            if (!gh || gh->getShapeshiftFormId() == 0) return luaReturnZero(L);
+            const auto forms = game::knownShapeshiftForms(gh->getPlayerClass(), gh->getKnownSpells());
+            const auto active = std::find_if(forms.begin(), forms.end(), [&](const auto& form) {
+                return form.formId == gh->getShapeshiftFormId();
+            });
+            lua_pushnumber(L, active == forms.end()
+                                  ? 0.0 : static_cast<double>(active - forms.begin() + 1));
             return 1;
         }},
                 {"GetNumShapeshiftForms", [](lua_State* L) -> int {

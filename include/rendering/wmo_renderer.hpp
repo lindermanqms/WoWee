@@ -210,7 +210,7 @@ public:
     void clearAll();
 
     /**
-     * Render all WMO instances (Vulkan)
+     * Cull the WMO instances and render what is solid of them
      * @param cmd Command buffer to record into
      * @param perFrameSet Per-frame descriptor set (set 0)
      * @param camera Camera for frustum culling
@@ -222,6 +222,9 @@ public:
     /// neither alone is reliably the right place to start.
     void render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const Camera& camera,
                 const glm::vec3* viewerPos = nullptr);
+    /// The windows and other blended batches render() left out. Record it after
+    /// whatever stands behind them: the ground and the sky.
+    void renderBlended(VkCommandBuffer cmd, VkDescriptorSet perFrameSet);
 
     /**
      * Initialize shadow pipeline (Phase 7)
@@ -943,6 +946,16 @@ private:
     };
     std::vector<size_t> visibleInstances_;      // reused per frame
     std::vector<InstanceDrawList> drawLists_;    // reused per frame
+
+    /// One visible group, and how far its box is from the camera.
+    struct GroupDraw {
+        float distSq;
+        uint32_t list;   // into drawLists_
+        uint32_t group;
+    };
+    std::vector<GroupDraw> drawOrder_;           // nearest first, reused per frame
+    void orderVisibleGroups(const glm::vec3& camPos);
+    void recordGroups(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, bool blended);
     std::unordered_set<uint32_t> portalVisibleGroupSet_; // reused per frame (portal culling scratch)
 
     // Collision query profiling - atomic because getFloorHeight is dispatched

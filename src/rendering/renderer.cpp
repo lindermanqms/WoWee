@@ -3027,6 +3027,10 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
                 setSecondaryViewportScissor(cmd);
                 wmoRenderer->render(cmd, perFrameSet, *camera, &characterPosition);
                 vkEndCommandBuffer(cmd);
+                cmd = beginSecondary(SEC_WMO_BLENDED);
+                setSecondaryViewportScissor(cmd);
+                wmoRenderer->renderBlended(cmd, perFrameSet);
+                vkEndCommandBuffer(cmd);
                 return std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - t0).count();
             });
@@ -3200,20 +3204,20 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
         // --- Execute all secondary buffers in correct draw order ---
         VkCommandBuffer validCmds[NUM_SECONDARIES];
         uint32_t numCmds = 0;
-        // Terrain first, then the sky. Every sky layer sits on the far plane
-        // and depth-tests against what is already there, so drawing it after
-        // the ground skips the clouds' noise on every pixel a hill covers,
-        // which outdoors is most of them. Only the terrain goes ahead of it:
-        // it is the one pass that is opaque throughout. Buildings carry
-        // blended windows and doodads carry leaves and particles, and blended
-        // pixels leave no depth behind, so a sky drawn after them would paint
-        // over whichever of them stood against it.
+        // The solid half of the buildings, then the terrain, then the sky, then
+        // the buildings' windows. A city's walls cover most of the ground under
+        // them, and the ground's shader is the dearest in the frame. Every sky
+        // layer sits on the far plane and depth-tests against what is already
+        // there, so it skips the clouds' noise on every pixel already taken.
+        // Doodads carry leaves and particles, and blended pixels leave no depth
+        // behind, so those and the windows wait until the sky is in place.
         const auto queue = [&](VkCommandBuffer buffer) { validCmds[numCmds++] = buffer; };
+        const bool drawWmo = wmoRenderer && camera && !skipWMO;
+        if (drawWmo) queue(secondaryCmds_[SEC_WMO][frameIdx]);
         if (drawTerrain || drawGrass)
             queue(secondaryCmds_[SEC_TERRAIN][frameIdx]);
         queue(secondaryCmds_[SEC_SKY][frameIdx]);
-        if (wmoRenderer && camera && !skipWMO)
-            queue(secondaryCmds_[SEC_WMO][frameIdx]);
+        if (drawWmo) queue(secondaryCmds_[SEC_WMO_BLENDED][frameIdx]);
         queue(secondaryCmds_[SEC_SELECTION][frameIdx]);
         queue(secondaryCmds_[SEC_CHARS][frameIdx]);
         if (m2Renderer && camera && !skipM2) {
@@ -3232,6 +3236,16 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
 
     } else {
         // ── Fallback: single-threaded inline recording (original path) ──
+
+        // The order is the parallel path's, and so are the reasons.
+        if (wmoRenderer && camera && !skipWMO) {
+            wmoRenderer->prepareRender();
+            auto wmoStart = std::chrono::steady_clock::now();
+            wmoRenderer->render(currentCmd, perFrameSet, *camera, &characterPosition);
+            if (vkCtx) vkCtx->gpuMark(currentCmd, "wmo");
+            lastWMORenderMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - wmoStart).count();
+        }
 
         if (terrainRenderer && camera && terrainEnabled && !skipTerrain) {
             auto terrainStart = std::chrono::steady_clock::now();
@@ -3266,12 +3280,8 @@ void Renderer::renderWorld(game::World* world, game::GameHandler* gameHandler) {
         }
 
         if (wmoRenderer && camera && !skipWMO) {
-            wmoRenderer->prepareRender();
-            auto wmoStart = std::chrono::steady_clock::now();
-            wmoRenderer->render(currentCmd, perFrameSet, *camera, &characterPosition);
-            if (vkCtx) vkCtx->gpuMark(currentCmd, "wmo");
-            lastWMORenderMs = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - wmoStart).count();
+            wmoRenderer->renderBlended(currentCmd, perFrameSet);
+            if (vkCtx) vkCtx->gpuMark(currentCmd, "windows");
         }
 
         if (overlaySystem_) {
@@ -4241,6 +4251,15 @@ bool Renderer::createSecondaryCommandResources() {
             }
         }
     }
+    // The windows are recorded by the worker that records the walls, so they
+    // share its pool.
+    allocInfo.commandPool = workerCmdPools_[1];
+    for (uint32_t f = 0; f < MAX_FRAMES; ++f) {
+        if (vkAllocateCommandBuffers(device, &allocInfo, &secondaryCmds_[SEC_WMO_BLENDED][f]) != VK_SUCCESS) {
+            LOG_ERROR("Failed to allocate the windows' secondary buffer f=", f);
+            return false;
+        }
+    }
 
     const uint32_t mainSecondaries[] = { SEC_SKY, SEC_SELECTION, SEC_IMGUI };
     for (uint32_t idx : mainSecondaries) {
@@ -4401,6 +4420,7 @@ void Renderer::renderReflectionPass() {
         }
         if (wmoRenderer) {
             wmoRenderer->render(currentCmd, reflDescSet, *camera);
+            wmoRenderer->renderBlended(currentCmd, reflDescSet);
         }
     }
 

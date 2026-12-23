@@ -1639,12 +1639,9 @@ void WMORenderer::prepareRender() {
 
 void WMORenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const Camera& camera,
                          const glm::vec3* viewerPos) {
-    if (!opaquePipeline_ || instances.empty()) {
-        lastDrawCalls = 0;
-        return;
-    }
-
     lastDrawCalls = 0;
+    drawOrder_.clear();
+    if (!opaquePipeline_ || instances.empty()) return;
 
     // Extract frustum planes for proper culling
     glm::mat4 viewProj = camera.getProjectionMatrix() * camera.getViewMatrix();
@@ -1812,111 +1809,8 @@ void WMORenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const
     }
 
     // ── Phase 2: Vulkan draw ────────────────────────────────
-    // Select pipeline based on wireframe mode
-    VkPipeline activePipeline = (wireframeMode && wireframePipeline_) ? wireframePipeline_ : opaquePipeline_;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activePipeline);
-
-    // Bind per-frame descriptor set (set 0)
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_,
-                             0, 1, &perFrameSet, 0, nullptr);
-
-    // Track which pipeline is currently bound: 0=opaque, 1=transparent, 2=glass
-    int currentPipelineKind = 0;
-
-    for (const auto& dl : drawLists_) {
-        if (dl.instanceIndex >= instances.size() || dl.model == nullptr) continue;
-        const auto& instance = instances[dl.instanceIndex];
-        const ModelData& model = *dl.model;
-
-
-        // Push model matrix. The cloth half is written per batch below; this
-        // sets the instance's matrix and clears the cloth for everything that
-        // is not one.
-        WMOPushConstants push{};
-        push.model = instance.modelMatrix;
-        push.cloth = glm::vec4(0.0f);
-        vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT,
-                            0, sizeof(WMOPushConstants), &push);
-        glm::vec4 pushedCloth(0.0f);
-
-        // LOD shell groups render only beyond this distance squared (190 units)
-        static constexpr float LOD_SHELL_DIST_SQ = 196.0f * 196.0f;
-
-        // Render visible groups
-        for (uint32_t gi : dl.visibleGroups) {
-            const auto& group = model.groups[gi];
-
-            // Only skip antiportal geometry
-            if (group.groupFlags & 0x4000000) continue;
-
-            // Skip distance-only LOD shell groups when camera is close to the group
-            if (group.isLOD) {
-                glm::vec3 groupCenter = instance.modelMatrix * glm::vec4(
-                    (group.boundingBoxMin + group.boundingBoxMax) * 0.5f, 1.0f);
-                float groupDistSq = glm::dot(camPos - groupCenter, camPos - groupCenter);
-                if (groupDistSq < LOD_SHELL_DIST_SQ) continue;
-            }
-
-            // Skip groups with invalid GPU resources
-            if (group.vertexBuffer == VK_NULL_HANDLE || group.indexBuffer == VK_NULL_HANDLE) continue;
-
-            // Bind vertex + index buffers
-            VkDeviceSize offset = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &group.vertexBuffer, &offset);
-            vkCmdBindIndexBuffer(cmd, group.indexBuffer, 0, VK_INDEX_TYPE_UINT16);
-
-            // Render each merged batch
-            for (const auto& mb : group.mergedBatches) {
-                if (!mb.materialSet) continue;
-
-                // Determine which pipeline this batch needs
-                int neededPipeline = 0; // opaque
-                if (mb.isWindow && glassPipeline_) {
-                    neededPipeline = 2; // glass (alpha blend + depth write)
-                } else if (mb.isTransparent && transparentPipeline_) {
-                    neededPipeline = 1; // transparent (alpha blend, no depth write)
-                }
-
-                // Switch pipeline if needed (descriptor sets and push constants
-                // are preserved across compatible pipeline layout switches)
-                if (neededPipeline != currentPipelineKind) {
-                    VkPipeline targetPipeline = activePipeline;
-                    if (neededPipeline == 1) targetPipeline = transparentPipeline_;
-                    else if (neededPipeline == 2) targetPipeline = glassPipeline_;
-                    if (targetPipeline == VK_NULL_HANDLE) continue;
-
-                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, targetPipeline);
-                    currentPipelineKind = neededPipeline;
-                }
-
-                // Bind material descriptor set (set 1)
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_,
-                                         1, 1, &mb.materialSet, 0, nullptr);
-
-                // Where this batch's cloth hangs, when it is cloth. Written
-                // only when it changes: most batches are walls and share the
-                // zero that says "not cloth".
-                const glm::vec4 wantCloth(mb.clothTop, mb.clothDrop,
-                                          mb.clothCentreX, mb.clothCentreY);
-                if (wantCloth != pushedCloth) {
-                    pushedCloth = wantCloth;
-                    vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT,
-                                       offsetof(WMOPushConstants, cloth),
-                                       sizeof(glm::vec4), &pushedCloth);
-                }
-
-                // Issue draw calls for each range in this merged batch
-                for (const auto& dr : mb.draws) {
-                    if (dr.indexCount == 0) continue;
-                    vkCmdDrawIndexed(cmd, dr.indexCount, 1, dr.firstIndex, 0, 0);
-                    lastDrawCalls++;
-                }
-            }
-        }
-
-        lastPortalCulledGroups += dl.portalCulled;
-        lastDistanceCulledGroups += dl.distanceCulled;
-    }
+    orderVisibleGroups(camPos);
+    recordGroups(cmd, perFrameSet, false);
 }
 
 bool WMORenderer::initializeShadow(VkRenderPass shadowRenderPass) {
