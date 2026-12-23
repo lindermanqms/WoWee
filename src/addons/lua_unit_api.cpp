@@ -1342,10 +1342,9 @@ static int lua_IsStealthed(lua_State* L) {
     bool stealthed = false;
     for (const auto& a : gh->getPlayerAuras()) {
         if (a.isEmpty() || a.spellId == 0) continue;
-        // Common stealth IDs: 1784 (Stealth), 5215 (Prowl), 66 (Invisibility)
-        if (a.spellId == 1784 || a.spellId == 5215 || a.spellId == 66 ||
-            a.spellId == 1785 || a.spellId == 1786 || a.spellId == 1787 ||
-            a.spellId == 11305 || a.spellId == 11306) {
+        // Known stealth IDs: 1784-1787 (Stealth ranks 1-4), 5215 (Prowl), 66 (Invisibility).
+        if (a.spellId == 1784 || a.spellId == 1785 || a.spellId == 1786 ||
+            a.spellId == 1787 || a.spellId == 5215 || a.spellId == 66) {
             stealthed = true;
             break;
         }
