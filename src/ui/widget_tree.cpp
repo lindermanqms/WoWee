@@ -126,6 +126,7 @@ void WidgetTree::reset() {
     lastPixelW_ = 0.0f;
     lastPixelH_ = 0.0f;
     layingOut_ = false;
+    drawOrderDirty_ = true;
     markLayoutDirty();
 
     widgets_.emplace_back();          // id 0 is "none"
@@ -265,6 +266,7 @@ void WidgetTree::hideOrphanedTooltips() {
         tip->visible = false;
         tip->visibleChain = false;
         noteReportable(*tip);
+        markLayoutDirty();
     }
 }
 
@@ -288,8 +290,17 @@ void WidgetTree::setPortraitUnit(uint32_t id, const std::string& unit) {
         // object made it obvious by having no portrait of its own to overwrite
         // it with.
         if (auto* w = get(id)) {
+            const bool hadExternal = (w->externalTexture != 0);
             w->externalTexture = 0;
             w->isUnitPortrait = false;
+            if (hadExternal) {
+                if (w->kind == WidgetKind::Texture && w->anchors.empty() &&
+                    w->texturePath.empty() && !w->solidColor) {
+                    markLayoutDirty();
+                } else {
+                    markDrawOrderDirty();
+                }
+            }
         }
     }
 
@@ -634,6 +645,7 @@ void WidgetTree::raise(uint32_t id) {
     // the second would move its children again by a distance already covered.
     w->effLevel = newLevel;
     w->levelExplicit = true;
+    markLayoutDirty();
 }
 
 void WidgetTree::lower(uint32_t id) {
@@ -657,6 +669,7 @@ void WidgetTree::lower(uint32_t id) {
     w->level = newLevel;
     w->effLevel = newLevel;
     w->levelExplicit = true;
+    markLayoutDirty();
 }
 
 void WidgetTree::addPoint(uint32_t id, const Anchor& anchor) {

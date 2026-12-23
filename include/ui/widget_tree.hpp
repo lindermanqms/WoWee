@@ -872,7 +872,11 @@ public:
     void scrollContentExtent(uint32_t childId, float& outW, float& outH) const;
 
     /// Something moved, resized or changed parent - every rect is stale.
-    void markLayoutDirty() { ++layoutGeneration_; }
+    void markLayoutDirty() {
+        ++layoutGeneration_;
+        drawOrderDirty_ = true;
+    }
+    void markDrawOrderDirty() { drawOrderDirty_ = true; }
 
     /// Pixels per interface unit, from the last layout.
     /// How many pixels one interface unit is worth, after the player's own
@@ -993,8 +997,10 @@ public:
     /// what is being held - and the tree needs it to decide which of a
     /// button's textures to draw.
     void setInteraction(uint32_t hovered, uint32_t pressed) {
+        if (hovered == hoveredId_ && pressed == pressedId_) return;
         hoveredId_ = hovered;
         pressedId_ = pressed;
+        markDrawOrderDirty();
     }
     /// Which frame is being held, for anything that draws differently while a
     /// button is down. The tree already chooses the pushed texture from this;
@@ -1071,7 +1077,10 @@ public:
     /// nothing that is not. Never created here; the renderer sets it, and a
     /// tree with none places things at the sizes they already have.
     using Sizer = std::function<void(Widget&)>;
-    void setSizer(Sizer sizer) { sizer_ = std::move(sizer); }
+    void setSizer(Sizer sizer) {
+        sizer_ = std::move(sizer);
+        markLayoutDirty();
+    }
     [[nodiscard]] bool hasSizer() const { return static_cast<bool>(sizer_); }
 
     /// The widget published under this name, or null. Names are unique in
@@ -1142,6 +1151,7 @@ private:
     uint64_t cleanPasses_ = 0;
     /// Nothing moved since the last pass, so what is hidden needs no placing.
     bool cleanPass_ = false;
+    bool drawOrderDirty_ = true;
     uint64_t totalPasses_ = 0;
     uint32_t visibleThisPass_ = 0;
     /// What the last full pass found visible, in creation order. A loaded

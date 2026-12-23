@@ -168,6 +168,7 @@ TEST_CASE("Hiding a frame hides everything under it", "[widget][layout]") {
     REQUIRE(tree.drawOrder().size() == 1);
 
     tree.get(parent)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().empty());
 }
@@ -259,6 +260,7 @@ TEST_CASE("Nothing to draw is not drawn", "[widget][draworder]") {
 
     // A solid colour counts as a source even with no file behind it.
     tree.get(empty)->solidColor = true;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().size() == 1);
 }
@@ -276,6 +278,7 @@ TEST_CASE("A cooldown frame is drawn while its cooldown runs", "[widget][draword
 
     tree.get(cd)->cooldownStart = 10.0;
     tree.get(cd)->cooldownDuration = 6.0;
+    tree.markDrawOrderDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().size() == 1);
     REQUIRE(tree.drawOrder()[0] == tree.get(cd));
@@ -365,6 +368,7 @@ TEST_CASE("A hidden frame cannot be clicked", "[widget][hittest]") {
     REQUIRE(tree.hitTest(50.0f, 50.0f) == f);
 
     tree.get(f)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.hitTest(50.0f, 50.0f) == 0);
 }
@@ -382,6 +386,7 @@ TEST_CASE("The frame drawn on top is the frame that gets the click",
 
     // With strata equal, the later frame is on top and takes it.
     tree.get(high)->strata = FrameStrata::Low;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.hitTest(50.0f, 50.0f) == high);
     REQUIRE(low != high);
@@ -426,6 +431,7 @@ TEST_CASE("A frame with a backdrop draws; a bare frame does not",
 
     tree.get(f)->hasBackdrop = true;
     tree.get(f)->bgFile = "Interface\\Tooltips\\UI-Tooltip-Background";
+    tree.markDrawOrderDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().size() == 1);
     REQUIRE(tree.drawOrder()[0]->id == f);
@@ -495,6 +501,7 @@ TEST_CASE("A status bar with no texture and no backdrop is not drawn",
     REQUIRE(tree.drawOrder().empty());
 
     tree.get(b)->barTexture = "bar.blp";
+    tree.markDrawOrderDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(tree.drawOrder().size() == 1);
 }
@@ -640,6 +647,7 @@ TEST_CASE("A scroll frame is a window onto a taller child", "[widget][scroll]") 
     const float unscrolled = tree.get(child)->bottom;
 
     tree.get(frame)->scrollY = 50.0f;
+    tree.markLayoutDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE(tree.get(child)->bottom == Catch::Approx(unscrolled + 50.0f));
 
@@ -722,6 +730,7 @@ TEST_CASE("Scrolled out of sight is out of reach", "[widget][scroll][hittest]") 
 
     // Scrolled far enough, the same entry comes into the window and answers.
     tree.get(scroll)->scrollY = 200.0f;
+    tree.markLayoutDirty();
     tree.layout(1024.0f, 768.0f);
     const Widget* moved = tree.get(entry);
     REQUIRE(tree.hitTest(50.0f, moved->bottom + 10.0f) == entry);
@@ -770,12 +779,14 @@ TEST_CASE("Visibility is a state to be noticed, not an event to be sent",
 
     // Only the panel is hidden; the child is still shown in its own right.
     tree.get(panel)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE_FALSE(tree.get(panel)->visible);
     REQUIRE_FALSE(tree.get(inner)->visible);
     REQUIRE(tree.get(inner)->shown);
 
     tree.get(panel)->shown = true;
+    tree.markLayoutDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE(tree.get(inner)->visible);
 }
@@ -833,6 +844,7 @@ TEST_CASE("A button shows one state texture, not all of them",
 
     // Disabled: only the disabled art, and no highlight however hovered.
     tree.get(button)->enabled = false;
+    tree.markDrawOrderDirty();
     tree.setInteraction(button, 0);
     tree.layout(1024.0f, 768.0f);
     REQUIRE(drawn(disabled));
@@ -876,6 +888,7 @@ TEST_CASE("A state the interface asked for outlasts the cursor",
 
     // Released again, and the cursor still elsewhere.
     tree.get(button)->forcedState = Widget::Forced::Normal;
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE(drawn(normal));
     REQUIRE_FALSE(drawn(pushed));
@@ -883,9 +896,11 @@ TEST_CASE("A state the interface asked for outlasts the cursor",
     // A locked highlight stays lit without the cursor; a forced-disabled
     // button puts it out again, since disabled art replaces the lot.
     tree.get(button)->highlightLocked = true;
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE(drawn(highlight));
     tree.get(button)->forcedState = Widget::Forced::Disabled;
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     REQUIRE_FALSE(drawn(highlight));
 }
@@ -981,6 +996,7 @@ TEST_CASE("A message frame keeps its lines and drops the oldest",
 
     // Emptied, it goes back to painting nothing.
     w->messages.clear();
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     drawn = false;
     for (const Widget* d : tree.drawOrder()) if (d->id == chat) drawn = true;
@@ -1007,6 +1023,7 @@ TEST_CASE("A tooltip with lines paints; an empty one does not",
     REQUIRE_FALSE(drawn);
 
     w->tooltipLines.push_back({"Thunderfury", "", {1,1,1,1}, {1,1,1,1}});
+    tree.markDrawOrderDirty();
     tree.layout(1024.0f, 768.0f);
     for (const Widget* d : tree.drawOrder()) if (d->id == tip) drawn = true;
     REQUIRE(drawn);
@@ -1523,6 +1540,7 @@ TEST_CASE("A child with its own level still follows when the parent is raised",
     // What RaiseFrameLevelByTwo does.
     tree.get(inner)->level = tree.get(inner)->effLevel + 2;
     tree.get(inner)->levelExplicit = true;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     const int before = tree.get(inner)->effLevel - tree.get(win)->effLevel;
 
@@ -1755,6 +1773,7 @@ TEST_CASE("a hidden ancestor stops the chain as well as the drawing",
     REQUIRE(tree.get(driver)->visibleChain);
 
     tree.get(window)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     CHECK_FALSE(tree.get(driver)->visibleChain);
     CHECK_FALSE(tree.get(driver)->visible);
@@ -1836,6 +1855,7 @@ TEST_CASE("a texture the client renders into is drawn without a file",
     CHECK_FALSE(drawn);            // no file and no handle: nothing to draw
 
     tree.get(live)->externalTexture = 0xABCD;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     drawn = false;
     for (const Widget* w : tree.drawOrder()) drawn |= (w->id == live);
@@ -1926,6 +1946,7 @@ TEST_CASE("The screen sits above UIParent so a frame can leave it",
 
     // So hiding UIParent takes one down and leaves the other standing.
     tree.get(tree.uiParentId())->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     CHECK(tree.get(child)->visible == false);
     CHECK(tree.get(loose)->visible == true);
@@ -2517,6 +2538,7 @@ TEST_CASE("An unanchored frame hides only what is positioned by it", "[widget][l
     CHECK(tree.get(elsewhere)->visible);
 
     tree.get(holder)->shown = false;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     CHECK_FALSE(tree.get(elsewhere)->visible);
 }
@@ -2650,10 +2672,12 @@ TEST_CASE("A slider's thumb sits where its value says", "[widget][slider]") {
     REQUIRE(t->bottom + t->rectH == Catch::Approx(549.0f));
 
     b->barValue = 100.0f;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(t->bottom == Catch::Approx(398.5f));           // dead centre
 
     b->barValue = 200.0f;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     REQUIRE(t->bottom == Catch::Approx(272.0f));           // grip bottom == track bottom
 
@@ -2668,9 +2692,11 @@ TEST_CASE("A slider's thumb sits where its value says", "[widget][slider]") {
         t->width = 24.0f;
         t->height = 18.0f;
         b->barValue = 0.0f;
+        tree.markLayoutDirty();
         tree.layout(kScreenW, kScreenH);
         REQUIRE(t->left == Catch::Approx(0.0f));
         b->barValue = 200.0f;
+        tree.markLayoutDirty();
         tree.layout(kScreenW, kScreenH);
         REQUIRE(t->left == Catch::Approx(253.0f));
     }
@@ -2712,6 +2738,7 @@ TEST_CASE("A scroll child's reach is its contents, not its declared size",
         // A pool of buttons parked out of the way would otherwise scroll the
         // view into empty space.
         tree.get(tall)->shown = false;
+        tree.markLayoutDirty();
         tree.layout(kScreenW, kScreenH);
         float w2 = 0.0f, h2 = 0.0f;
         tree.scrollContentExtent(child, w2, h2);
@@ -2722,6 +2749,7 @@ TEST_CASE("A scroll child's reach is its contents, not its declared size",
         // A HybridScrollFrame sets the child's height from its rows; this may
         // only ever report more room than declared, never less.
         tree.get(tall)->height = 20.0f;
+        tree.markLayoutDirty();
         tree.layout(kScreenW, kScreenH);
         float w3 = 0.0f, h3 = 0.0f;
         tree.scrollContentExtent(child, w3, h3);
@@ -2932,6 +2960,7 @@ TEST_CASE("A SimpleHTML holding text is drawn", "[widget][simplehtml]") {
 
     SECTION("empty it is culled like any other bare frame") {
         w->text.clear();
+        tree.markDrawOrderDirty();
         tree.layout(kScreenW, kScreenH);
         bool found = false;
         for (const Widget* d : tree.drawOrder()) {

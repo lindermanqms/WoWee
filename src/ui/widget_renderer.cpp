@@ -1231,7 +1231,10 @@ void WidgetRenderer::layout(WidgetTree& tree, float screenW, float screenH) {
             w = tree.findByName(name);
             resolved[i] = w ? w->id : 0;
         }
-        if (w) w->shown = false;
+        if (w && w->shown) {
+            w->shown = false;
+            tree.markLayoutDirty();
+        }
     }
     // Suppression is a drawing decision and nothing more. A frame hidden here
     // keeps every event it registered, and the frame dispatch does not filter
@@ -1323,6 +1326,14 @@ void WidgetRenderer::layout(WidgetTree& tree, float screenW, float screenH) {
             if (!w) continue;
             if (w->kind == WidgetKind::FontString) sizeFontStringWidget(w);
             else if (w->kind == WidgetKind::Texture) sizeTextureWidget(w);
+        }
+    }
+
+    if (ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().Fonts) {
+        const int fontCount = ImGui::GetIO().Fonts->Fonts.Size;
+        if (fontCount != lastFontCount_) {
+            lastFontCount_ = fontCount;
+            tree.markLayoutDirty();
         }
     }
 
@@ -2120,6 +2131,8 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
             ImFont* tipFont = interfaceFaceOrDefault(w->fontFace);
             if (!tipFont) continue;
             ++sized;
+            const float oldW = w->width;
+            const float oldH = w->height;
             sizeTooltipWidget(w, tipFont, tree);
             // Say so, or the re-place below does nothing.
             //
@@ -2129,9 +2142,14 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
             // the new height was recorded and never placed, the rect stayed a
             // frame behind the text, and the tooltip flicked between the size
             // it had and the size it wanted.
-            tree.markLayoutDirty();
+            //
+            // Only dirty the tree when the measured size actually changed, so
+            // a steady tooltip does not defeat clean-frame layout skipping.
+            if (w->width != oldW || w->height != oldH) {
+                tree.markLayoutDirty();
+                tree.resolveWidget(w->id);
+            }
             const float wantW = w->width, wantH = w->height;
-            tree.resolveWidget(w->id);
 
             // What the tooltip asked for against what it got, a few times a
             // second. Four rounds of reasoning about this have each been
