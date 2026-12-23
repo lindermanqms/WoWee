@@ -98,9 +98,13 @@ WidgetTree::WidgetTree() {
 
 void WidgetTree::reset() {
     widgets_.clear();
+    missedNames_.clear();
+    visibilityPending_.clear();
+    sizePending_.clear();
     drawOrder_.clear();
     linkRects_.clear();
     scrollFrames_.clear();
+    messageFrames_.clear();
     keyboardFrames_.clear();
     ownedTooltips_.clear();
     portraitsByUnit_.clear();
@@ -156,6 +160,8 @@ uint32_t WidgetTree::create(WidgetKind kind, uint32_t parent, const std::string&
         w.effLevel = widgets_[parent].effLevel + 1;
         w.effStrata = widgets_[parent].effStrata;
     }
+    // A frame's first size report is of the size it was made with.
+    noteReportable(w);
     return id;
 }
 
@@ -187,6 +193,15 @@ void WidgetTree::setParent(uint32_t id, uint32_t newParent) {
     }
     w->parent = newParent;
     get(newParent)->children.push_back(id);
+
+    // It may have been visible where it was, and so may everything inside it.
+    // A hidden frame above its new place has to mark its subtree again.
+    for (uint32_t up = newParent; up != 0;) {
+        Widget* p = get(up);
+        if (!p) break;
+        p->hiddenSubtreeMarked = false;
+        up = p->parent;
+    }
 }
 
 void WidgetTree::markScrollFrame(uint32_t id) {
@@ -194,6 +209,13 @@ void WidgetTree::markScrollFrame(uint32_t id) {
     if (!w || w->isScrollFrame) return;
     w->isScrollFrame = true;
     scrollFrames_.push_back(id);
+}
+
+void WidgetTree::markMessageFrame(uint32_t id) {
+    Widget* w = get(id);
+    if (!w || w->isMessageFrame) return;
+    w->isMessageFrame = true;
+    messageFrames_.push_back(id);
 }
 
 void WidgetTree::setKeyboardEnabled(uint32_t id, bool enabled) {
@@ -232,6 +254,7 @@ void WidgetTree::hideOrphanedTooltips() {
         tip->shown = false;
         tip->visible = false;
         tip->visibleChain = false;
+        noteReportable(*tip);
     }
 }
 
@@ -285,18 +308,40 @@ const std::vector<uint32_t>& WidgetTree::portraitsFor(const std::string& unit) c
 //
 // Worth revisiting only with a measurement of lookups at runtime rather than
 // during load, where the tree is full and each scan is longest.
+//
+// That measurement, taken in the world on 2026-12-22: the scan was a
+// millisecond of a fourteen millisecond frame, and none of it was finding
+// anything. The model stages ask for eight frames by name every frame, and
+// the ones that belong to an addon that has not loaded yet - the inspect
+// window's, the stable's, the auction house's dressing room - are not there
+// to be found, so each was a walk over all twenty-eight thousand widgets to
+// say so again. A name is only ever given at creation, so a name that was
+// missing is still missing until the tree grows, and that is remembered
+// here. Nothing is indexed and nothing is added to the creation path.
 Widget* WidgetTree::findByName(std::string_view name) {
     if (name.empty()) return nullptr;
+    if (const auto missed = missedNames_.find(name);
+        missed != missedNames_.end() && missed->second == widgets_.size()) {
+        return nullptr;
+    }
     // Backwards, so the last frame to take the name is the one found - the
     // same rule as the global it was published under.
     for (auto& widget : std::views::reverse(widgets_)) {
         if (widget.id != 0 && widget.name == name) return &widget;
     }
+    missedNames_.insert_or_assign(std::string(name), widgets_.size());
     return nullptr;
 }
 
 const Widget* WidgetTree::findByName(std::string_view name) const {
     return const_cast<WidgetTree*>(this)->findByName(name);
+}
+
+Widget* WidgetTree::findByName(std::string_view name, uint32_t& cachedId) {
+    if (Widget* kept = get(cachedId); kept && kept->id != 0 && kept->name == name) return kept;
+    Widget* found = findByName(name);
+    cachedId = found ? found->id : 0;
+    return found;
 }
 
 Widget* WidgetTree::get(uint32_t id) {
@@ -341,6 +386,7 @@ void WidgetTree::setWidth(uint32_t id, float width) {
     // The layout overwrites it from the anchors, which is the final answer
     // where anchors decide the size.
     w->rectW = width;
+    noteReportable(*w);
 }
 
 void WidgetTree::setHeight(uint32_t id, float height) {
@@ -368,6 +414,7 @@ void WidgetTree::setHeight(uint32_t id, float height) {
     }
     w->height = height;
     w->rectH = height;
+    noteReportable(*w);
 }
 
 void WidgetTree::pinToCurrentPosition(uint32_t id) {
@@ -771,6 +818,7 @@ void WidgetTree::layout(float pixelW, float pixelH) {
     rootW.effStrata = rootW.strata;
     rootW.effLevel = 0;
     rootW.effScale = 1.0f;
+    noteReportable(rootW);
 
     // UIParent fills the screen and is laid out here rather than by anchors:
     // it is created before any XML is read, so it has none, and a frame with
@@ -789,6 +837,7 @@ void WidgetTree::layout(float pixelW, float pixelH) {
         ui->effStrata = ui->strata;
         ui->effLevel = 0;
         ui->effScale = 1.0f;
+        noteReportable(*ui);
         for (uint32_t child : ui->children) layoutWidget(child, screenW, screenH);
     }
 
@@ -836,6 +885,7 @@ void WidgetTree::markSubtreeHidden(uint32_t id) {
             // pass did not claim.
             c->visibleChain = false;
             c->visible = false;
+            noteReportable(*c);
         }
         markSubtreeHidden(child);
     }
@@ -848,9 +898,23 @@ void WidgetTree::layoutWidget(uint32_t id, float screenW, float screenH) {
     // and every ancestor shown - so placing them is arithmetic for something
     // that is neither drawn nor measured against. Of the 28018 widgets this
     // pass walked, 666 were visible; the other 97% were the 3.4ms.
-    if (const Widget* self = get(id); self && !self->visibleChain) {
-        markSubtreeHidden(id);
-        return;
+    //
+    // And once they have been marked they stay marked. Nothing but this pass
+    // makes a widget visible, and it does not go below a hidden frame, so a
+    // frame that was hidden last pass and is hidden still has nothing under
+    // it left to mark - which is nearly all of them, every frame: the walk
+    // that marked them again was most of what was left of this pass. A frame
+    // moved in underneath from somewhere visible is the one thing that can
+    // bring a visible flag with it, and setParent says so.
+    if (Widget* self = get(id)) {
+        if (!self->visibleChain) {
+            if (!self->hiddenSubtreeMarked) {
+                markSubtreeHidden(id);
+                if (Widget* marked = get(id)) marked->hiddenSubtreeMarked = true;
+            }
+            return;
+        }
+        self->hiddenSubtreeMarked = false;
     }
 
     // Resolving a child can create widgets, which reallocates widgets_ and
@@ -873,9 +937,42 @@ void WidgetTree::layoutWidget(uint32_t id, float screenW, float screenH) {
     }
 }
 
+void WidgetTree::noteReportable(const Widget& w) {
+    if (w.visible != w.reportedVisible) visibilityPending_.insert(w.id);
+    if (w.kind == WidgetKind::Frame &&
+        (w.rectW != w.lastReportedW || w.rectH != w.lastReportedH)) {
+        sizePending_.insert(w.id);
+    }
+}
+
+uint32_t WidgetTree::takeVisibilityPending(uint32_t after) {
+    const auto next = visibilityPending_.upper_bound(after);
+    if (next == visibilityPending_.end()) return 0;
+    const uint32_t id = *next;
+    visibilityPending_.erase(next);
+    return id;
+}
+
+uint32_t WidgetTree::takeSizePending(uint32_t after) {
+    const auto next = sizePending_.upper_bound(after);
+    if (next == sizePending_.end()) return 0;
+    const uint32_t id = *next;
+    sizePending_.erase(next);
+    return id;
+}
+
 void WidgetTree::layoutWidgetSelf(uint32_t id, float screenW, float screenH) {
+    placeWidget(id, screenW, screenH);
+    if (const Widget* w = get(id)) noteReportable(*w);
+}
+
+void WidgetTree::placeWidget(uint32_t id, float screenW, float screenH) {
     Widget* w = get(id);
     if (!w) return;
+    // Its own size first, where it decides it; see setSizer.
+    if (sizer_ && (w->kind == WidgetKind::FontString || w->kind == WidgetKind::Texture)) {
+        sizer_(*w);
+    }
     w->resolvedGen = layoutGeneration_;
     const Widget* parent = get(w->parent);
 

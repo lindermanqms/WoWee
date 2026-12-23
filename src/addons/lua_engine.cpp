@@ -30,11 +30,13 @@
 #include "addons/lua_api_registrations.hpp"
 #include "addons/toc_parser.hpp"
 #include "core/window.hpp"
+#include "core/env_flag.hpp"
 #include "game/classic_combat_chat.hpp"
 #include <imgui.h>
 #include <fstream>
 #include "core/app_clock.hpp"
 #include "core/config_paths.hpp"
+#include "core/coordinates.hpp"
 #include <filesystem>
 
 extern "C" {
@@ -1499,7 +1501,8 @@ int lua_MessageFrame_AddMessage(lua_State* L) {
         m.hasExtra = true;
         m.extra = lua_tostring(L, 9);
     }
-    w->isMessageFrame = true;
+    if (auto* tree = wowee::addons::getWidgetTree(L)) tree->markMessageFrame(w->id);
+    else w->isMessageFrame = true;
     // UIErrorsFrame asks for insertMode="TOP", which puts a new line above the
     // ones already there rather than below them.
     if (w->messagesInsertTop) w->messages.push_front(std::move(m));
@@ -2542,7 +2545,7 @@ int lua_Tooltip_SetUnit(lua_State* L) {
                 const unsigned classId = (bytes0 >> 8) & 0xFFu;
                 if (const char* cls = wowee::addons::luaClassToken(classId)) {
                     (void)cls;
-                    levelLine += " ";
+                    levelLine += ' ';
                     levelLine += wowee::addons::kLuaClasses[classId];
                 }
             }
@@ -3485,7 +3488,10 @@ int lua_Region_Show(lua_State* L) {
         // flag where it started, and the pass that fires OnShow works by
         // comparing against the last state it reported - so the rebuild the
         // interface asked for is invisible to it. See Widget::shownToggles.
-        if (!w->shown && w->shownToggles < 200) ++w->shownToggles;
+        if (!w->shown && w->shownToggles < 200) {
+            ++w->shownToggles;
+            if (auto* tree = wowee::addons::getWidgetTree(L)) tree->noteShownToggle(w->id);
+        }
         becameShown = !w->shown;
         w->shown = true;
     }
@@ -3546,6 +3552,7 @@ int lua_Region_Hide(lua_State* L) {
         // the startTime its OnShow was going to set. Reported in #132.
         if (w->shown && frameScriptSet(L, 1, "OnHide") && w->shownToggles < 200) {
             ++w->shownToggles;
+            if (auto* tree = wowee::addons::getWidgetTree(L)) tree->noteShownToggle(w->id);
         }
         // A hidden tooltip belongs to nobody.
         //
@@ -10887,8 +10894,26 @@ void LuaEngine::reportEventListenersOnce() {
 /// parent never goes near SetWidth.
 void LuaEngine::updateSizeChanges() {
     if (!L_) return;
-    for (size_t id = 1; id < widgets_.size(); ++id) {
-        const ui::Widget* wp = widgets_.get(static_cast<uint32_t>(id));
+    // The frames the tree filed, not every widget: see
+    // WidgetTree::takeVisibilityPending.
+    static const bool checkPending = core::envFlagEnabled("WOWEE_UI_PENDING_CHECK", false);
+    if (checkPending) {
+        for (uint32_t id = 1; id < widgets_.size(); ++id) {
+            const ui::Widget* w = widgets_.get(id);
+            if (!w || w->id == 0 || w->kind != ui::WidgetKind::Frame) continue;
+            const bool reported = w->lastReportedW >= 0.0f &&
+                                  w->lastReportedW == w->rectW && w->lastReportedH == w->rectH;
+            if (!reported && !widgets_.sizeIsPending(id)) {
+                LOG_WARNING("UI pending check: ", w->name.empty() ? "(unnamed)" : w->name,
+                            " (", id, ") changed size and was not filed - ", w->rectW, "x",
+                            w->rectH, " against ", w->lastReportedW, "x", w->lastReportedH);
+                widgets_.noteSizePending(id);
+            }
+        }
+    }
+    for (uint32_t id = widgets_.takeSizePending(0); id != 0;
+         id = widgets_.takeSizePending(id)) {
+        const ui::Widget* wp = widgets_.get(id);
         if (!wp) continue;
         const ui::Widget& w = *wp;
         if (w.id == 0 || w.kind != ui::WidgetKind::Frame) continue;
@@ -10952,7 +10977,27 @@ void LuaEngine::updateVisibility() {
     // handlers is worth the risk of waking the rest.
     //
     // (UIParent looks like a seventh and is not: it carries setAllPoints.)
-    for (uint32_t id = 1; id < widgets_.size(); ++id) {
+    //
+    // Only the widgets with something to be told, which the tree files as it
+    // changes them - see WidgetTree::takeVisibilityPending for why that is the
+    // same set, in the same order, as asking all of them.
+    static const bool checkPending = core::envFlagEnabled("WOWEE_UI_PENDING_CHECK", false);
+    if (checkPending) {
+        for (uint32_t id = 1; id < widgets_.size(); ++id) {
+            const auto* w = widgets_.get(id);
+            if (!w || w->id == 0) continue;
+            if ((w->shownToggles != 0 || w->visible != w->reportedVisible) &&
+                !widgets_.visibilityIsPending(id)) {
+                LOG_WARNING("UI pending check: ", w->name.empty() ? "(unnamed)" : w->name,
+                            " (", id, ") changed visibility and was not filed - toggles=",
+                            static_cast<int>(w->shownToggles), " visible=", w->visible,
+                            " reported=", w->reportedVisible);
+                widgets_.noteShownToggle(id);
+            }
+        }
+    }
+    for (uint32_t id = widgets_.takeVisibilityPending(0); id != 0;
+         id = widgets_.takeVisibilityPending(id)) {
         auto* w = widgets_.get(id);
         if (!w || w->id == 0) continue;
         const uint8_t toggles = w->shownToggles;
@@ -11587,7 +11632,7 @@ void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons butt
                     const float radius = std::min(part->rectW, part->rectH) * 0.5f;
                     const float dx = x - cx, dy = y - cy;
                     if (radius > 0.0f) {
-                        float h = std::atan2(dy, dx) / 6.2831853f;
+                        float h = std::atan2(dy, dx) / core::coords::TWO_PI;
                         hsv[0] = h - std::floor(h);
                         hsv[1] = std::clamp(std::sqrt(dx * dx + dy * dy) / radius,
                                             0.0f, 1.0f);
@@ -12051,8 +12096,8 @@ void LuaEngine::runInterfaceProbe() {
 /// erased here and why scrolling lights everything again - the player reading
 /// back wants what was said, not what is still fresh.
 void LuaEngine::expireMessages(float elapsed) {
-    for (size_t id = 1; id < widgets_.size(); ++id) {
-        auto* w = widgets_.get(static_cast<uint32_t>(id));
+    for (const uint32_t id : widgets_.messageFrames()) {
+        auto* w = widgets_.get(id);
         if (!w || !w->isMessageFrame || w->messageDuration <= 0.0f) continue;
         const bool readingBack = w->messageScroll > 0;
         const float life = w->messageDuration;
@@ -12364,14 +12409,14 @@ static void serializeLuaValue(lua_State* L, int idx, std::string& out, int inden
         }
         case LUA_TSTRING: {
             const char* s = lua_tostring(L, idx);
-            out += "\"";
+            out += '"';
             for (const char* p = s; *p; ++p) {
                 if (*p == '"' || *p == '\\') out += '\\';
                 else if (*p == '\n') { out += "\\n"; continue; }
                 else if (*p == '\r') continue;
                 out += *p;
             }
-            out += "\"";
+            out += '"';
             break;
         }
         case LUA_TTABLE:
@@ -12455,7 +12500,7 @@ bool LuaEngine::saveSavedVariables(const std::string& path, const std::vector<st
         if (storable) {
             output += name + " = ";
             serializeLuaValue(L_, lua_gettop(L_), output, 0);
-            output += "\n";
+            output += '\n';
         }
         lua_pop(L_, 2);
     }

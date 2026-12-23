@@ -490,8 +490,8 @@ static int lua_GetPlayerFacing(lua_State* L) {
     if (gh) {
         float facing = core::coords::canonicalToServerYaw(gh->getMovementInfo().orientation);
         // Normalize to [0, 2π)
-        while (facing < 0) facing += 6.2831853f;
-        while (facing >= 6.2831853f) facing -= 6.2831853f;
+        while (facing < 0) facing += core::coords::TWO_PI;
+        while (facing >= core::coords::TWO_PI) facing -= core::coords::TWO_PI;
         lua_pushnumber(L, facing);
     } else {
         lua_pushnumber(L, 0);
@@ -3135,14 +3135,14 @@ static void saveInterfaceState() {
         std::string groups;
         for (const auto& g : w.messageGroups) {
             if (g.find_first_of(",\n") != std::string::npos) continue;
-            if (!groups.empty()) groups += ",";
+            if (!groups.empty()) groups += ',';
             groups += g;
         }
         out << k << "groups=" << groups << "\n";
         std::string chans;
         for (const auto& c : w.channels) {
             if (c.first.find_first_of(",:\n") != std::string::npos) continue;
-            if (!chans.empty()) chans += ",";
+            if (!chans.empty()) chans += ',';
             chans += c.first + ":" + std::to_string(c.second);
         }
         out << k << "channels=" << chans << "\n";
@@ -4800,7 +4800,7 @@ static void writeStoredSetting(lua_State* L, const ui::SettingDesc& row, const s
     if (row.values[0] != '\0') {
         const auto values = splitBar(row.values);
         const int last = static_cast<int>(values.size()) - 1;
-        const int index = std::clamp(static_cast<int>(std::atof(value.c_str()) + 0.5), 0, last);
+        const int index = std::clamp(static_cast<int>(std::lround(std::atof(value.c_str()))), 0, last);
         stored = values[static_cast<std::size_t>(index)];
     }
     const std::string store = row.store;

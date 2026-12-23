@@ -2818,6 +2818,49 @@ TEST_CASE("A second load after a reset draws one interface, not two", "[widget][
     CHECK(second == first);
 }
 
+// ── A name nothing carries yet ──────────────────────────────────────────────
+//
+// The client asks for the inspect window's model frame, the stable's and the
+// auction house's every frame, and until their addons load there is no such
+// frame. findByName remembers that it found nothing until the tree grows,
+// rather than walking every widget to find nothing again.
+
+TEST_CASE("A name that was missing is found once a frame takes it", "[widget][name]") {
+    WidgetTree tree;
+    CHECK(tree.findByName("InspectModelFrame") == nullptr);
+    CHECK(tree.findByName("InspectModelFrame") == nullptr);
+
+    const uint32_t other = tree.create(WidgetKind::Frame, tree.uiParentId(), "PlayerFrame");
+    CHECK(tree.findByName("InspectModelFrame") == nullptr);
+    CHECK(tree.findByName("PlayerFrame") == tree.get(other));
+
+    const uint32_t inspect = tree.create(WidgetKind::Frame, tree.uiParentId(), "InspectModelFrame");
+    REQUIRE(tree.findByName("InspectModelFrame") != nullptr);
+    CHECK(tree.findByName("InspectModelFrame")->id == inspect);
+}
+
+TEST_CASE("A name missed before a reset is looked for again after it", "[widget][name][reset]") {
+    WidgetTree tree;
+    // One frame, then a miss recorded against a tree of that size.
+    tree.create(WidgetKind::Frame, tree.uiParentId(), "PlayerFrame");
+    CHECK(tree.findByName("PetModelFrame") == nullptr);
+
+    // The reset hands the ids back, so the next load reaches the same size
+    // with a different frame in that place.
+    tree.reset();
+    const uint32_t pet = tree.create(WidgetKind::Frame, tree.uiParentId(), "PetModelFrame");
+    REQUIRE(tree.findByName("PetModelFrame") != nullptr);
+    CHECK(tree.findByName("PetModelFrame")->id == pet);
+}
+
+TEST_CASE("The last frame to take a name is still the one found", "[widget][name]") {
+    WidgetTree tree;
+    CHECK(tree.findByName("Minimap") == nullptr);
+    tree.create(WidgetKind::Frame, tree.uiParentId(), "Minimap");
+    const uint32_t second = tree.create(WidgetKind::Frame, tree.uiParentId(), "Minimap");
+    CHECK(tree.findByName("Minimap")->id == second);
+}
+
 // ── SimpleHTML ──────────────────────────────────────────────────────────────
 
 // A SimpleHTML holds its text on the frame rather than in a font string child,
@@ -3066,6 +3109,102 @@ TEST_CASE("a hidden subtree is not drawn and not run") {
         CHECK(tree.get(id)->visible);
         CHECK(tree.get(id)->visibleChain);
         CHECK(tree.get(id)->rectW > 0.0f);
+    }
+}
+
+// The pass marks what is under a hidden frame once and does not walk it again
+// while the frame stays hidden. These are the ways a visible flag could get in
+// underneath in the meantime.
+
+TEST_CASE("a frame moved under a hidden one stops being visible") {
+    WidgetTree tree;
+    const uint32_t panel = tree.create(WidgetKind::Frame, tree.uiParentId(), "Panel");
+    const uint32_t inside = tree.create(WidgetKind::Frame, panel, "PanelChild");
+    const uint32_t loose = tree.create(WidgetKind::Frame, tree.uiParentId(), "Loose");
+    const uint32_t looseChild = tree.create(WidgetKind::Frame, loose, "LooseChild");
+    tree.setAllPoints(panel, tree.uiParentId());
+    tree.setAllPoints(inside, panel);
+    tree.setAllPoints(loose, tree.uiParentId());
+    tree.setAllPoints(looseChild, loose);
+
+    // Hidden for two passes, so the second finds the subtree already marked.
+    tree.get(panel)->shown = false;
+    tree.markLayoutDirty();
+    tree.layout(1280.0f, 720.0f);
+    tree.layout(1280.0f, 720.0f);
+    REQUIRE_FALSE(tree.get(inside)->visible);
+    REQUIRE(tree.get(loose)->visible);
+    REQUIRE(tree.get(looseChild)->visible);
+
+    // Under the hidden panel's child, not the panel itself: the frame that
+    // has to notice is two levels up.
+    tree.setParent(loose, inside);
+    tree.layout(1280.0f, 720.0f);
+    for (uint32_t id : {loose, looseChild}) {
+        CHECK_FALSE(tree.get(id)->visible);
+        CHECK_FALSE(tree.get(id)->visibleChain);
+    }
+
+    tree.get(panel)->shown = true;
+    tree.markLayoutDirty();
+    tree.layout(1280.0f, 720.0f);
+    for (uint32_t id : {panel, inside, loose, looseChild}) {
+        CHECK(tree.get(id)->visible);
+        CHECK(tree.get(id)->visibleChain);
+    }
+}
+
+TEST_CASE("a frame hidden, shown and hidden again takes its children each time") {
+    WidgetTree tree;
+    const uint32_t panel = tree.create(WidgetKind::Frame, tree.uiParentId(), "Panel");
+    const uint32_t child = tree.create(WidgetKind::Frame, panel, "PanelChild");
+    tree.setAllPoints(panel, tree.uiParentId());
+    tree.setAllPoints(child, panel);
+
+    for (int round = 0; round < 3; ++round) {
+        CAPTURE(round);
+        tree.get(panel)->shown = false;
+        tree.markLayoutDirty();
+        tree.layout(1280.0f, 720.0f);
+        tree.layout(1280.0f, 720.0f);
+        CHECK_FALSE(tree.get(child)->visible);
+
+        tree.get(panel)->shown = true;
+        tree.markLayoutDirty();
+        tree.layout(1280.0f, 720.0f);
+        CHECK(tree.get(child)->visible);
+    }
+}
+
+TEST_CASE("a frame shown while its parent is hidden appears when the parent does") {
+    WidgetTree tree;
+    const uint32_t outer = tree.create(WidgetKind::Frame, tree.uiParentId(), "Outer");
+    const uint32_t inner = tree.create(WidgetKind::Frame, outer, "Inner");
+    const uint32_t leaf = tree.create(WidgetKind::Frame, inner, "Leaf");
+    tree.setAllPoints(outer, tree.uiParentId());
+    tree.setAllPoints(inner, outer);
+    tree.setAllPoints(leaf, inner);
+
+    // Inner hidden on its own first, so it is marked; then the outer one too.
+    tree.get(inner)->shown = false;
+    tree.markLayoutDirty();
+    tree.layout(1280.0f, 720.0f);
+    tree.get(outer)->shown = false;
+    tree.markLayoutDirty();
+    tree.layout(1280.0f, 720.0f);
+    REQUIRE_FALSE(tree.get(leaf)->visible);
+
+    // Shown again while the pass cannot reach it, then the way cleared.
+    tree.get(inner)->shown = true;
+    tree.markLayoutDirty();
+    tree.layout(1280.0f, 720.0f);
+    CHECK_FALSE(tree.get(leaf)->visible);
+
+    tree.get(outer)->shown = true;
+    tree.markLayoutDirty();
+    tree.layout(1280.0f, 720.0f);
+    for (uint32_t id : {outer, inner, leaf}) {
+        CHECK(tree.get(id)->visible);
     }
 }
 

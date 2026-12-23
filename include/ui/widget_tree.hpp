@@ -20,9 +20,12 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace wowee {
@@ -647,6 +650,10 @@ struct Widget {
     /// Has a position: its anchors lead back to the screen. A frame can have one
     /// when its parent does not, by anchoring to something else.
     bool  placed = true;
+    /// Hidden, and everything beneath already marked hidden by the layout
+    /// pass, so the next pass need not walk it to say so again. Cleared when
+    /// the frame is laid out visible and when something is reparented under it.
+    bool  hiddenSubtreeMarked = false;
     /// Whether the interface has been told this is on screen. Visibility is
     /// not a property a frame sets - it is shown, and every ancestor shown too
     /// - so becoming visible has to be noticed rather than announced at the
@@ -991,6 +998,12 @@ public:
     /// same omission and new ones would arrive with the same bug.
     void hideOrphanedTooltips();
     [[nodiscard]] const std::vector<uint32_t>& scrollFrames() const { return scrollFrames_; }
+    /// A frame that has been sent a message: the chat windows, the error
+    /// frame, the raid warning. Listed because their lines age every frame,
+    /// and finding the dozen of them by walking the whole tree was most of
+    /// what ageing them cost.
+    void markMessageFrame(uint32_t id);
+    [[nodiscard]] const std::vector<uint32_t>& messageFrames() const { return messageFrames_; }
     /// EnableKeyboard, recorded here as well as on the widget. The focus probe
     /// every binding poll consults asks for the topmost keyboard frame, and
     /// scanning the whole tree for it - tens of thousands of widgets once
@@ -1001,11 +1014,57 @@ public:
     [[nodiscard]] const std::vector<uint32_t>& keyboardFrames() const { return keyboardFrames_; }
     [[nodiscard]] const std::vector<uint32_t>& playerPortraits() const { return portraitsFor("player"); }
 
+    /// The next widget whose OnShow or OnHide may be owed, and the next frame
+    /// whose OnSizeChanged may be: the smallest filed id above `after`, taken
+    /// off the list, or 0 when there is none.
+    ///
+    /// Both passes used to find these by asking every widget, every frame,
+    /// whether it was drawn the last time anyone looked or was the size it
+    /// last reported - twenty-eight thousand questions to find the handful
+    /// that had changed, and usually none. Everything that changes an answer
+    /// files the widget instead: the layout wherever it writes `visible` or a
+    /// rect, Show and Hide through noteShownToggle, and creation, because a
+    /// frame's first report is of the size it was made with.
+    ///
+    /// Ascending and one at a time rather than a list handed over, because
+    /// the handlers these passes run can file more: one above the id being
+    /// handled is reached in the same pass and one below it waits for the
+    /// next, which is what walking every id in order did.
+    uint32_t takeVisibilityPending(uint32_t after);
+    uint32_t takeSizePending(uint32_t after);
+    /// Show or Hide counted a toggle on this widget; see Widget::shownToggles.
+    void noteShownToggle(uint32_t id) { visibilityPending_.insert(id); }
+    void noteSizePending(uint32_t id) { sizePending_.insert(id); }
+    /// Whether a widget is filed, for the check that compares these lists
+    /// with the walk they replaced (WOWEE_UI_PENDING_CHECK).
+    [[nodiscard]] bool visibilityIsPending(uint32_t id) const { return visibilityPending_.contains(id); }
+    [[nodiscard]] bool sizeIsPending(uint32_t id) const { return sizePending_.contains(id); }
+
+    /// What sizes a label from its text or a texture from its image, called on
+    /// each of them immediately before it is placed.
+    ///
+    /// The renderer used to do this to every widget in the tree before every
+    /// layout - twenty-eight thousand of them, to keep seven hundred current.
+    /// A size only matters when the widget is placed: the pass places the ones
+    /// on screen, and a resolve places whatever a script or an anchor asks
+    /// about, so sizing at that moment reaches everything that is read and
+    /// nothing that is not. Never created here; the renderer sets it, and a
+    /// tree with none places things at the sizes they already have.
+    using Sizer = std::function<void(Widget&)>;
+    void setSizer(Sizer sizer) { sizer_ = std::move(sizer); }
+    [[nodiscard]] bool hasSizer() const { return static_cast<bool>(sizer_); }
+
     /// The widget published under this name, or null. Names are unique in
     /// FrameXML by convention, and the last one to claim a name wins, which is
     /// what a lookup by name means there too.
     Widget* findByName(std::string_view name);
     [[nodiscard]] const Widget* findByName(std::string_view name) const;
+    /// The same, for something asked for every frame: `cachedId` is the
+    /// caller's to keep, and is believed for as long as the widget it names
+    /// still carries the name. A lookup by name walks the tree from the end,
+    /// and a frame made early - most of the ones asked for by name are - is
+    /// nearly all of it away.
+    Widget* findByName(std::string_view name, uint32_t& cachedId);
 
     /// The height the interface is authored against. Blizzard's own number.
 
@@ -1039,6 +1098,15 @@ private:
     /// The same, without descending into the children. What a single-widget
     /// resolve needs, and the body of the recursive one.
     void layoutWidgetSelf(uint32_t id, float screenW, float screenH);
+    /// layoutWidgetSelf's work; the wrapper adds the note below to every way
+    /// out of it.
+    void placeWidget(uint32_t id, float screenW, float screenH);
+    /// File a widget for the two passes that tell the interface what changed,
+    /// if it has anything for them. See takeVisibilityPending.
+    void noteReportable(const Widget& w);
+    std::set<uint32_t> visibilityPending_;
+    std::set<uint32_t> sizePending_;
+    Sizer sizer_;
     /// Resolve a widget after whatever its rect is measured from.
     void resolveChain(uint32_t id, float screenW, float screenH, int& depth);
 
@@ -1117,6 +1185,7 @@ private:
     float userScale_ = 1.0f;
 #endif
     std::vector<uint32_t> scrollFrames_;
+    std::vector<uint32_t> messageFrames_;
     /// Ids that ever called EnableKeyboard(true), ascending. See keyboardFrames.
     std::vector<uint32_t> keyboardFrames_;
     /// Which unit each portrait texture is showing, and the reverse. Two maps
@@ -1147,6 +1216,16 @@ private:
     uint32_t sizingWid_ = 0;
     std::string sizingPoint_;
     uint32_t nextOrder_ = 1;
+
+    /// Names findByName did not find, with the size the tree had when it
+    /// looked. See findByName.
+    struct NameHash {
+        using is_transparent = void;
+        size_t operator()(std::string_view s) const noexcept {
+            return std::hash<std::string_view>{}(s);
+        }
+    };
+    std::unordered_map<std::string, size_t, NameHash, std::equal_to<>> missedNames_;
     std::vector<const Widget*> drawOrder_;
 };
 

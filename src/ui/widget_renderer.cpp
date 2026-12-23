@@ -19,6 +19,7 @@
 #include "core/logger.hpp"
 
 #include "imgui.h"
+#include "core/coordinates.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -53,7 +54,7 @@ constexpr VkDescriptorSet kMissing = VK_NULL_HANDLE;
 
 uint32_t packColor(const float rgba[4], float alpha) {
     auto ch = [](float v) {
-        return static_cast<uint32_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+        return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
     };
     return IM_COL32(ch(rgba[0]), ch(rgba[1]), ch(rgba[2]), ch(rgba[3] * alpha));
 }
@@ -252,7 +253,7 @@ bool WidgetRenderer::textureSize(const std::string& path, float& w, float& h) {
 /// Only the axis that has nothing. A texture given a width by two anchors and
 /// left open vertically keeps the width and takes only the height, which is how
 /// a stretched border piece is meant to work.
-/// One texture, sized from its own image. See sizeArtAndText.
+/// One texture, sized from its own image. See WidgetTree::setSizer.
 void WidgetRenderer::sizeTextureWidget(Widget* w) {
     if (!assets_) return;
     if (w->texturePath.empty()) return;
@@ -278,10 +279,10 @@ void WidgetRenderer::sizeTextureWidget(Widget* w) {
     // stretched between two others must not be pulled back to its file's
     // dimensions - that is exactly the scroll bar middle, which would stop
     // stretching and become 31 by 256.
-    const bool spanX = anchorsSpanAxis(w->anchors, true);
-    const bool spanY = anchorsSpanAxis(w->anchors, false);
-    const bool needsW = w->width <= 0.0f && !spanX;
-    const bool needsH = w->height <= 0.0f && !spanY;
+    // An axis that already has a size is not asked about its anchors: nearly
+    // every texture has both, and the anchor question is string work.
+    const bool needsW = w->width <= 0.0f && !anchorsSpanAxis(w->anchors, true);
+    const bool needsH = w->height <= 0.0f && !anchorsSpanAxis(w->anchors, false);
     if (!needsW && !needsH) return;
     float iw = 0.0f, ih = 0.0f;
     if (!textureSize(w->texturePath, iw, ih)) return;
@@ -289,30 +290,9 @@ void WidgetRenderer::sizeTextureWidget(Widget* w) {
     if (needsH) w->height = ih;
 }
 
-/// One label, sized from its own text. See sizeArtAndText.
-void WidgetRenderer::sizeFontStringWidget(Widget* w, ImFont* font) {
+/// One label, sized from its own text. See WidgetTree::setSizer.
+void WidgetRenderer::sizeFontStringWidget(Widget* w) {
     if (w->text.empty()) return;
-    // Anchors that span an axis give the size on that axis, and the string
-    // does not get a say about it. Asked per axis, the way the texture
-    // sizing above asks it - anchorsSpanAxis exists for exactly this and
-    // this loop was counting instead.
-    //
-    // Counting is wrong whenever two anchors pin the same axis, or pin one
-    // axis twice and the other not at all. Every options category button
-    // is that: OptionsList_DisplayButton does
-    // `button.text:SetPoint("LEFT", 8, 2)` on a ButtonText that already
-    // carries one, so the label had two anchors, neither of which says how
-    // tall it is - and the measure that would have said was skipped. The
-    // label kept height 0 and drew nothing.
-    //
-    // That emptied the category list of every options frame at once:
-    // Video, Interface and Audio all list their categories with this
-    // button. The entries were there and the buttons were there; the names
-    // were invisible, so nothing could be read or clicked, and no setting
-    // added to the schema could be reached however correctly it registered.
-    const bool spansX = anchorsSpanAxis(w->anchors, true);
-    const bool spansY = anchorsSpanAxis(w->anchors, false);
-    if (spansX && spansY) return;
 
     // A width with no height is a paragraph, not a request to be measured.
     //
@@ -330,23 +310,14 @@ void WidgetRenderer::sizeFontStringWidget(Widget* w, ImFont* font) {
         w->wrapsToWidth ||
         (!w->autoSized && w->width > 0.0f && w->height <= 0.0f);
 
-    // The size the draw will use, not a flat twelve.
-    //
-    // A label with no fontHeight of its own is drawn at the current font
-    // size and was measured at twelve, so wherever those differ the rect
-    // came out narrower than the glyphs that go in it and the text ran out
-    // of its right edge. The money frame is where it shows: the number is
-    // anchored to end exactly where the coin icon begins, so the overspill
-    // lands on top of the coin.
-    //
-    // Same face too - the widget's own, then the interface default -
-    // rather than whichever face this measure happened to be handed.
-    ImFont* runFont = interfaceFaceOrDefault(w->fontFace);
-    if (!runFont) runFont = font;
+    // Whether it needs measuring at all is asked before anything that costs,
+    // because for nearly every label on nearly every frame the answer is no.
+    // This runs for every label placed, every frame, and the anchor question
+    // and the face lookup below are both string work: resolving point names,
+    // folding a font path to a key and hashing it. None of the ways out here
+    // writes anything, so taking them in this order gives the answers the
+    // other order gave.
     const float size = interfaceFontSize(w->fontHeight);
-    const auto measureRun = [&](const std::string& piece) {
-        return runFont->CalcTextSizeA(size, FLT_MAX, 0.0f, piece.c_str()).x;
-    };
 
     // Already the right size for this text, measured the way it would be
     // measured now. A label that has changed what it says is measured
@@ -369,6 +340,45 @@ void WidgetRenderer::sizeFontStringWidget(Widget* w, ImFont* font) {
         if (w->autoSized && sameMeasurement) return;
         if (!w->autoSized && w->width > 0.0f && w->height > 0.0f) return;
     }
+
+    // Anchors that span an axis give the size on that axis, and the string
+    // does not get a say about it. Asked per axis, the way the texture
+    // sizing above asks it - anchorsSpanAxis exists for exactly this and
+    // this loop was counting instead.
+    //
+    // Counting is wrong whenever two anchors pin the same axis, or pin one
+    // axis twice and the other not at all. Every options category button
+    // is that: OptionsList_DisplayButton does
+    // `button.text:SetPoint("LEFT", 8, 2)` on a ButtonText that already
+    // carries one, so the label had two anchors, neither of which says how
+    // tall it is - and the measure that would have said was skipped. The
+    // label kept height 0 and drew nothing.
+    //
+    // That emptied the category list of every options frame at once:
+    // Video, Interface and Audio all list their categories with this
+    // button. The entries were there and the buttons were there; the names
+    // were invisible, so nothing could be read or clicked, and no setting
+    // added to the schema could be reached however correctly it registered.
+    const bool spansX = anchorsSpanAxis(w->anchors, true);
+    const bool spansY = anchorsSpanAxis(w->anchors, false);
+    if (spansX && spansY) return;
+
+    // The size the draw will use, not a flat twelve.
+    //
+    // A label with no fontHeight of its own is drawn at the current font
+    // size and was measured at twelve, so wherever those differ the rect
+    // came out narrower than the glyphs that go in it and the text ran out
+    // of its right edge. The money frame is where it shows: the number is
+    // anchored to end exactly where the coin icon begins, so the overspill
+    // lands on top of the coin.
+    //
+    // Same face too - the widget's own, then the interface default -
+    // rather than whichever face this measure happened to be handed.
+    ImFont* runFont = interfaceFaceOrDefault(w->fontFace);
+    if (!runFont) return;  // no font to measure with, and so nothing to draw with
+    const auto measureRun = [&](const std::string& piece) {
+        return runFont->CalcTextSizeA(size, FLT_MAX, 0.0f, piece.c_str()).x;
+    };
 
     if (paragraph) {
         // The width stays as declared and the height follows the wrap.
@@ -410,7 +420,7 @@ void WidgetRenderer::sizeFontStringWidget(Widget* w, ImFont* font) {
 ///
 /// This one writes to widgets other than its own: it anchors and sizes
 /// each TextLeft font string the tooltip owns. That is why tooltips are
-/// still a pass of their own rather than folded into sizeArtAndText -
+/// still a pass of their own rather than sized as they are placed -
 /// every tooltip has to have placed its lines before any font string is
 /// measured, or a line whose id fell below its tooltip's would be
 /// measured against the size it had last frame.
@@ -620,31 +630,6 @@ void WidgetRenderer::sizeTooltipWidget(Widget* w, ImFont* font, WidgetTree& tree
         }
     }
 }
-
-/// Every label and every texture that decides its own size, in one pass.
-///
-/// These were two passes, each walking all 28018 widgets to act on the few
-/// thousand of its own kind. The work per widget is small and the walk is
-/// not: a Widget is a large struct, so two scans of the array is twice the
-/// memory traffic for the same answers. The two are independent - a label is
-/// measured from its own text and a texture from its own image, the kinds are
-/// disjoint, and neither writes to any widget but its own - so one scan
-/// dispatching on kind gives the same result.
-///
-/// Tooltips are deliberately not in here; see sizeTooltipWidget.
-void WidgetRenderer::sizeArtAndText(WidgetTree& tree) {
-    ImFont* font = interfaceFace("frizqt__");
-    if (!font) font = ImGui::GetFont();
-
-    for (size_t id = 1; id < tree.size(); ++id) {
-        Widget* w = tree.get(static_cast<uint32_t>(id));
-        if (!w) continue;
-        if (font && w->kind == WidgetKind::FontString) sizeFontStringWidget(w, font);
-        else if (w->kind == WidgetKind::Texture) sizeTextureWidget(w);
-    }
-}
-
-
 
 float WidgetRenderer::drawMarkupText(ImDrawList* dl, ImFont* font, float size,
                                      ImVec2 at, uint32_t fallback, float alpha,
@@ -1022,7 +1007,7 @@ void WidgetRenderer::drawColorPicker(ImDrawList* dl, const WidgetTree& tree,
             // The middle, which is every hue at no saturation: white.
             dl->PrimWriteVtx(ImVec2(cx, cy), uv, IM_COL32_WHITE);
             for (int seg = 0; seg < kSectors; ++seg) {
-                const float a = 6.2831853f * static_cast<float>(seg) / kSectors;
+                const float a = core::coords::TWO_PI * static_cast<float>(seg) / kSectors;
                 const float rim[3] = {static_cast<float>(seg) / kSectors, 1.0f, 1.0f};
                 float rgb[3];
                 hsvToRgb(rim, rgb);
@@ -1064,7 +1049,7 @@ void WidgetRenderer::drawColorPicker(ImDrawList* dl, const WidgetTree& tree,
             rectOf(*wheel, wx0, wy0, wx1, wy1);
             const float cx = (wx0 + wx1) * 0.5f, cy = (wy0 + wy1) * 0.5f;
             const float radius = std::min(wx1 - wx0, wy1 - wy0) * 0.5f;
-            const float angle = hsv[0] * 6.2831853f;
+            const float angle = hsv[0] * core::coords::TWO_PI;
             const float px = cx + std::cos(angle) * hsv[1] * radius;
             const float py = cy - std::sin(angle) * hsv[1] * radius;
             const float hw = (x1 - x0) * 0.5f, hh = (y1 - y0) * 0.5f;
@@ -1154,7 +1139,6 @@ void WidgetRenderer::drawCooldown(ImDrawList* dl, const Widget& w,
     // clipped to the frame so the overrun does not spill onto its neighbours.
     const ImVec2 centre((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
     const float radius = std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
-    constexpr float kTwoPi = 6.2831853f;
     constexpr int kSegments = 48;
     const int used = std::max(1, static_cast<int>(kSegments * remaining));
 
@@ -1164,8 +1148,8 @@ void WidgetRenderer::drawCooldown(ImDrawList* dl, const Widget& w,
     for (int i = 0; i <= used; ++i) {
         // -pi/2 starts at the top; positive sweep runs clockwise on a screen
         // whose y grows downward.
-        const float a = -kTwoPi * 0.25f +
-                        kTwoPi * remaining * (static_cast<float>(i) / used);
+        const float a = -core::coords::TWO_PI * 0.25f +
+                        core::coords::TWO_PI * remaining * (static_cast<float>(i) / used);
         dl->PathLineTo(ImVec2(centre.x + std::cos(a) * radius,
                               centre.y + std::sin(a) * radius));
     }
@@ -1173,7 +1157,7 @@ void WidgetRenderer::drawCooldown(ImDrawList* dl, const Widget& w,
     if (w.cooldownDrawEdge) {
         // One bright spoke along the leading edge, which is what makes a slow
         // sweep readable at a glance.
-        const float edge = -kTwoPi * 0.25f + kTwoPi * remaining;
+        const float edge = -core::coords::TWO_PI * 0.25f + core::coords::TWO_PI * remaining;
         dl->AddLine(centre,
                     ImVec2(centre.x + std::cos(edge) * radius,
                            centre.y + std::sin(edge) * radius),
@@ -1295,7 +1279,7 @@ void WidgetRenderer::layout(WidgetTree& tree, float screenW, float screenH) {
     // all. So it is measured rather than reasoned about.
     static const bool profile = core::envFlagEnabled("WOWEE_FRAME_PROFILE", false);
     struct PassTimes {
-        double sizing = 0.0, solve = 0.0;
+        double solve = 0.0;
         int frames = 0;
         double reportedAt = 0.0;
     };
@@ -1308,15 +1292,37 @@ void WidgetRenderer::layout(WidgetTree& tree, float screenW, float screenH) {
             std::chrono::steady_clock::now() - t0).count();
     };
 
-    // Labels and textures, in a single scan; see sizeArtAndText.
+    // Labels and textures are sized by the tree as it places them, through
+    // the sizer below; see WidgetTree::setSizer. A label is measured from its
+    // own text and a texture from its own image, and neither writes to any
+    // widget but its own, so the order they are reached in does not matter.
     //
-    // Tooltips are not sized here any more. This pass runs before FrameXML's
-    // OnUpdate handlers, and the micro button's tooltip is rebuilt by one of
-    // them every frame, so sizing it here measured the lines it had last
-    // frame and the draw then measured the lines it has now - two answers per
-    // frame, and the tooltip flicked between the two widths they gave it.
+    // Tooltips are not sized there. That would run before FrameXML's OnUpdate
+    // handlers, and the micro button's tooltip is rebuilt by one of them
+    // every frame, so sizing it then measured the lines it had last frame and
+    // the draw measured the lines it has now - two answers per frame, and the
+    // tooltip flicked between the two widths they gave it.
     // WidgetRenderer::draw sizes them once, after FrameXML has finished.
-    mark(times.sizing, [&] { sizeArtAndText(tree); });
+    if (!tree.hasSizer()) {
+        tree.setSizer([this, alive = std::weak_ptr<int>(sizerAlive_)](Widget& w) {
+            if (alive.expired()) return;
+            if (w.kind == WidgetKind::FontString) sizeFontStringWidget(&w);
+            else if (w.kind == WidgetKind::Texture) sizeTextureWidget(&w);
+        });
+    }
+
+    // WOWEE_UI_EAGER_SIZING=1 sizes every widget before the pass as well, the
+    // way this worked before. An A/B switch: a label that comes out a
+    // different size with it on is one that something reads without placing.
+    static const bool eagerSizing = core::envFlagEnabled("WOWEE_UI_EAGER_SIZING", false);
+    if (eagerSizing) {
+        for (size_t id = 1; id < tree.size(); ++id) {
+            Widget* w = tree.get(static_cast<uint32_t>(id));
+            if (!w) continue;
+            if (w->kind == WidgetKind::FontString) sizeFontStringWidget(w);
+            else if (w->kind == WidgetKind::Texture) sizeTextureWidget(w);
+        }
+    }
 
     mark(times.solve, [&] { tree.layout(screenW, screenH); });
 
@@ -1326,8 +1332,7 @@ void WidgetRenderer::layout(WidgetTree& tree, float screenW, float screenH) {
         if (now - times.reportedAt > 10.0 && times.frames > 0) {
             const double n = times.frames;
             LOG_WARNING("  WidgetRenderer::layout over ", times.frames,
-                        " frames: sizing ", times.sizing / n,
-                        "ms, anchor solve ", times.solve / n,
+                        " frames: sizing and anchor solve ", times.solve / n,
                         "ms/frame, over ", tree.size(), " widgets");
             LOG_WARNING("    of that solve: anchor walk ", tree.lastWalkMs(),
                         "ms, draw order ", tree.lastDrawOrderMs(),
@@ -1536,7 +1541,10 @@ void WidgetRenderer::reportWidgetDiagnostics(WidgetTree& tree,
     // automatic checkpoint ever coincides with that.
     static bool sawCharacterSheet = false;
     if (!sawCharacterSheet) {
-        if (const Widget* sheet = tree.findByName("CharacterFrame");
+        // By a kept id: this asks every frame until the sheet is first opened,
+        // and by name alone that was a walk over most of the tree each time.
+        static uint32_t characterSheetId = 0;
+        if (const Widget* sheet = tree.findByName("CharacterFrame", characterSheetId);
             sheet && sheet->visible) {
             sawCharacterSheet = true;
             frameXmlRequestCheck();
@@ -2915,7 +2923,7 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
                                  ImVec2((uv0.x + uv1.x) * 0.5f, (uv0.y + uv1.y) * 0.5f),
                                  col);
                 for (int i = 0; i < kSegments; ++i) {
-                    const float a = static_cast<float>(i) / kSegments * 6.2831853f;
+                    const float a = static_cast<float>(i) / kSegments * core::coords::TWO_PI;
                     const float cs = std::cos(a);
                     const float sn = std::sin(a);
                     dl->PrimWriteVtx(
