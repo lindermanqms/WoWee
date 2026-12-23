@@ -707,3 +707,41 @@ TEST_CASE_METHOD(Integration, "Existing binding editor isolates device capture, 
     lua.dispatchPadKey("SHIFT-PAD4", false);
     truth("select(2, WoweeGetControllerBindingKey('TOGGLEAUTORUN')) == 'SHIFT-PAD4'");
 }
+
+TEST_CASE_METHOD(Integration, "Region methods live on the shared metatable so hooks run", "[ui][regions]") {
+    run(R"lua(
+        local f = CreateFrame('Frame', 'RegionHookTestFrame')
+        local tex = f:CreateTexture()
+        local fs = f:CreateFontString()
+        assert(rawget(tex, 'SetTexture') == nil)
+        assert(rawget(fs, 'SetText') == nil)
+
+        local texMT = getmetatable(tex).__index
+        local fsMT = getmetatable(fs).__index
+        local origSetTexture = texMT.SetTexture
+        local origSetText = fsMT.SetText
+        local texHookCalls, fsHookCalls = 0, 0
+        texMT.SetTexture = function(self, ...)
+            texHookCalls = texHookCalls + 1
+            return origSetTexture(self, ...)
+        end
+        fsMT.SetText = function(self, ...)
+            fsHookCalls = fsHookCalls + 1
+            return origSetText(self, ...)
+        end
+        tex:SetTexture('Interface\\Icons\\INV_Misc_QuestionMark')
+        fs:SetText('hello')
+        local tex2 = f:CreateTexture()
+        tex2:SetTexture('Interface\\Icons\\INV_Misc_QuestionMark')
+        _G.__texHookCalls = texHookCalls
+        _G.__fsHookCalls = fsHookCalls
+        _G.__tex2Get = tex2:GetTexture()
+        _G.__fsGet = fs:GetText()
+        texMT.SetTexture = origSetTexture
+        fsMT.SetText = origSetText
+    )lua");
+    truth("__texHookCalls == 2");
+    truth("__fsHookCalls == 1");
+    truth("__tex2Get == 'Interface\\\\Icons\\\\INV_Misc_QuestionMark'");
+    truth("__fsGet == 'hello'");
+}

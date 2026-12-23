@@ -23,6 +23,7 @@ extern "C" {
 #include <utility>
 
 #include "addons/addon_lua_snippets.hpp"
+#include "addons/widget_gaps_lua.hpp"
 
 namespace {
 
@@ -248,4 +249,61 @@ TEST_CASE("the chat background swatch script parses", "[addonlua]") {
                                          "ChatBackgroundSwatch");
     INFO(err);
     CHECK(err.empty());
+}
+
+TEST_CASE("widget gaps setmetatable shim preserves addon metatables", "[addonlua]") {
+    REQUIRE(compileError(wowee::addons::kWidgetGapsLua, "WidgetGaps").empty());
+    CHECK(runChunks({
+        {R"LUA(
+__WoweeFrameMT = { GetRegions = function() end }
+local function makeRegion() return setmetatable({}, { __index = {} }) end
+function CreateFrame()
+    local f = setmetatable({}, { __index = __WoweeFrameMT })
+    f.CreateTexture = makeRegion
+    f.CreateFontString = makeRegion
+    f.CreateAnimationGroup = function()
+        local g = setmetatable({}, { __index = {} })
+        g.CreateAnimation = function() return setmetatable({}, { __index = {} }) end
+        return g
+    end
+    return f
+end
+)LUA", "FakeFrames"},
+        {wowee::addons::kWidgetGapsLua, "WidgetGaps"},
+        {R"LUA(
+local marker = {}
+local orig = { [0] = marker, frameMethod = function() return "from-frame" end, existing = 10 }
+
+-- Table __index and explicit __newindex are preserved; misses fall through to original.
+local written = {}
+local handleA = { [0] = marker, [1] = orig }
+local metaA = {
+    __index = { custom = function() return "from-addon" end, existing = 99 },
+    __newindex = function(_, k, v) written[k] = v end,
+}
+setmetatable(handleA, metaA)
+assert(handleA:custom() == "from-addon")
+assert(handleA.existing == 99)
+assert(handleA:frameMethod() == "from-frame")
+handleA.foo = "bar"
+assert(written.foo == "bar" and orig.foo == nil)
+
+-- Function __index is preserved and falls back to original when it returns nil.
+local handleB = { [0] = marker, [1] = orig }
+setmetatable(handleB, {
+    __index = function(_, k)
+        if k == "dyn" then return 42 end
+    end,
+})
+assert(handleB.dyn == 42)
+assert(handleB:frameMethod() == "from-frame")
+handleB.forwarded = 7
+assert(orig.forwarded == 7)
+
+-- Nil metatable clears the metatable rather than re-wrapping.
+setmetatable(handleB, nil)
+assert(getmetatable(handleB) == nil)
+return "ok"
+)LUA", "WidgetGapsMetatable"},
+    }) == "ok");
 }
