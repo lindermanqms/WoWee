@@ -4017,7 +4017,7 @@ struct FontSettings {
     std::string face, outline, justifyH, justifyV;
     float height, spacing, alpha;
     float color[4], shadowColor[4], shadowX, shadowY;
-    bool hasShadow;
+    bool hasShadow, statesJustifyH, statesJustifyV;
 
     explicit FontSettings(lua_State* L) {
         const auto number = [L](const char* key, float fallback) {
@@ -4037,8 +4037,12 @@ struct FontSettings {
         outline = outlineFromFlags(string("outline", ""));
         height = number("height", 12.0f);
         spacing = number("spacing", 0.0f);
-        justifyH = string("justifyH", "CENTER");
-        justifyV = string("justifyV", "MIDDLE");
+        justifyH = string("justifyH", "");
+        justifyV = string("justifyV", "");
+        statesJustifyH = !justifyH.empty();
+        statesJustifyV = !justifyV.empty();
+        if (!statesJustifyH) justifyH = "CENTER";
+        if (!statesJustifyV) justifyV = "MIDDLE";
         alpha = number("alpha", 1.0f);
         const char* colorKeys[] = {"r", "g", "b", "a"};
         const char* shadowKeys[] = {"shadowR", "shadowG", "shadowB", "shadowA"};
@@ -4156,8 +4160,13 @@ static void applyFontObject(lua_State* L, int fontIndex, wowee::ui::Widget* w) {
         lua_pop(L, 1);
         w->ownFontFace = w->ownFontHeight = w->ownFontOutline = false;
         w->ownFontColor = w->ownFontShadowColor = w->ownFontShadowOffset = false;
-        w->ownFontSpacing = w->ownFontJustifyH = w->ownFontJustifyV = false;
-        FontSettings(L).apply(*w);
+        w->ownFontSpacing = false;
+        const FontSettings settings(L);
+        // A font that says nothing of alignment leaves the text's own: the
+        // reputation rows are LEFT and swap fonts that do not say.
+        if (settings.statesJustifyH) w->ownFontJustifyH = false;
+        if (settings.statesJustifyV) w->ownFontJustifyV = false;
+        settings.apply(*w);
         if (auto* tree = wowee::addons::getWidgetTree(L)) tree->markLayoutDirty();
     }
     lua_pop(L, 1);
