@@ -568,6 +568,9 @@ private:
         std::array<uint32_t, 19> displayInfoIds;
         std::array<uint8_t, 19> inventoryTypes;
         std::unordered_map<std::string, pipeline::BLPImage> predecodedTextures;
+        /// Item models parsed off the main thread, for attachmentModelData_ and
+        /// on its terms: a null value is a path with no usable model.
+        std::unordered_map<std::string, std::shared_ptr<pipeline::M2Model>> itemModels;
     };
     struct AsyncEquipmentLoad {
         std::future<PreparedEquipmentUpdate> future;

@@ -216,6 +216,9 @@ public:
     void setShadowMap(VkTexture*, const glm::mat4&) {}
     void clearShadowMap() {}
 
+    /// Whether loadTexture would answer this path without decoding anything.
+    [[nodiscard]] bool isTextureCached(const std::string& path) const;
+
     // Pre-decoded BLP cache: set before calling loadModel() to skip main-thread BLP decode
     void setPredecodedBLPCache(std::unordered_map<std::string, pipeline::BLPImage>* cache) { predecodedBLPCache_ = cache; }
 
