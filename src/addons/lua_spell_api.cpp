@@ -142,7 +142,7 @@ static int lua_GetMultiCastTotemSpells(lua_State* L) {
             spell != spells.end() && spell->second.totemSlot == slot)
             names.insert(spell->second.name);
     }
-    luaL_checkstack(L, static_cast<int>(names.size()), "totem spell list");
+    if (!lua_checkstack(L, static_cast<int>(names.size()))) return 0;
     int count = 0;
     for (const auto& name : names) {
         if (const auto id = highestKnownRankByName(gh, name)) {
