@@ -240,6 +240,8 @@ bool AuraUpdateParser::parse(network::Packet& packet, AuraUpdateData& data, bool
                 } else {
                     aura.casterGuid = packet.readPackedGuid();
                 }
+            } else {
+                aura.casterGuid = data.guid; // cast by whoever wears it
             }
 
             if (aura.flags & 0x20) { // DURATION - need 8 bytes (two uint32s)

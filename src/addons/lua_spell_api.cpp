@@ -274,24 +274,11 @@ static int lua_UnitAura(lua_State* L, bool wantBuff) {
             } else {
                 lua_pushnumber(L, 0);  // permanent aura
             }
-            // caster: return unit ID string if caster is known
-            if (aura.casterGuid != 0) {
-                if (aura.casterGuid == gh->getPlayerGuid())
-                    lua_pushstring(L, "player");
-                else if (aura.casterGuid == gh->getTargetGuid())
-                    lua_pushstring(L, "target");
-                else if (aura.casterGuid == gh->getFocusGuid())
-                    lua_pushstring(L, "focus");
-                else if (aura.casterGuid == gh->getPetGuid())
-                    lua_pushstring(L, "pet");
-                else {
-                    char cBuf[32];
-                    snprintf(cBuf, sizeof(cBuf), "0x%016llX", (unsigned long long)aura.casterGuid);
-                    lua_pushstring(L, cBuf);
-                }
-            } else {
+            // caster: a unit the interface can name, or nobody.
+            if (const auto ids = gh->unitIdsForGuid(aura.casterGuid); !ids.empty())
+                lua_pushstring(L, ids.front().c_str());
+            else
                 lua_pushnil(L);
-            }
             lua_pushboolean(L, 0);           // isStealable
             lua_pushboolean(L, 0);           // shouldConsolidate
             lua_pushnumber(L, aura.spellId); // spellId

@@ -752,6 +752,12 @@ void GameHandler::update(float deltaTime) {
     // Fallback for CMSG_CHAR_DELETE with no server response: if the server
     // doesn't send SMSG_CHAR_DELETE within 3 seconds, re-request the character
     // list.  Some server cores silently process the delete without responding.
+    if (charListRetryIn_ > 0.0f && (charListRetryIn_ -= deltaTime) <= 0.0f &&
+        state == WorldState::CHAR_LIST_REQUESTED) {
+        setState(WorldState::CHAR_LIST_RECEIVED);
+        requestCharacterList();
+    }
+
     if (pendingCharDeleteResponse_) {
         pendingDeleteTimer_ += deltaTime;
         if (pendingDeleteTimer_ >= 3.0f) {

@@ -4899,6 +4899,8 @@ private:
     uint64_t pendingDeleteGuid_ = 0;
     float pendingDeleteTimer_ = 0.0f;
     bool pendingDeleteFallbackEnum_ = false;
+    int emptyCharListReplies_ = 0;      // in a row; see handleCharEnum
+    float charListRetryIn_ = 0.0f;
 
     // ---- RX silence detection ----
     std::chrono::steady_clock::time_point lastRxTime_{};

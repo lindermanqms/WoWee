@@ -466,6 +466,16 @@ void GameHandler::handleCharEnum(network::Packet& packet) {
         return;
     }
 
+    // A realm that has just started can answer with nobody while it is still
+    // loading. Ask again before telling a player their characters are gone.
+    if (response.characters.empty() && emptyCharListReplies_ < 3) {
+        ++emptyCharListReplies_;
+        charListRetryIn_ = 2.0f;
+        LOG_WARNING("Empty character list, asking again (", emptyCharListReplies_, "/3)");
+        return;
+    }
+    if (!response.characters.empty()) emptyCharListReplies_ = 0;
+
     // Store characters
     characters = response.characters;
 
