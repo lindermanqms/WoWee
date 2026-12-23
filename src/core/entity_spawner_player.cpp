@@ -878,11 +878,11 @@ void EntitySpawner::despawnPlayer(uint64_t guid) {
     auto it = playerInstances_.find(guid);
     if (it == playerInstances_.end()) return;
     auto* charRenderer = renderer_->getCharacterRenderer();
-    // Player composites get a fresh model id per spawn (unlike displayId-keyed
-    // creature models, which stay cached), so free the model with the instance.
-    const uint32_t compositeModelId = charRenderer->getInstanceModelId(it->second);
+    // The model stays: it is the race and sex's base model, shared through
+    // playerModelCache_, and there are only a couple of dozen. Unloading it with
+    // the last wearer in view made the next one re-read and re-parse the M2 and
+    // its animations on the main thread.
     charRenderer->removeInstance(it->second);
-    if (compositeModelId != 0) charRenderer->unloadModelIfUnused(compositeModelId);
     playerInstances_.erase(it);
     onlinePlayerAppearance_.erase(guid);
     pendingOnlinePlayerEquipment_.erase(guid);
