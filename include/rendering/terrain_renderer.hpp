@@ -110,7 +110,10 @@ public:
 
     void removeTile(int tileX, int tileY);
 
-    void uploadPreloadedTextures(const std::unordered_map<std::string, pipeline::BLPImage>& textures);
+    /// Uploads a tile's decoded textures from the `next`th on, until done or the
+    /// time runs out (0: no limit). Returns true when all are done.
+    bool uploadPreloadedTextures(const std::unordered_map<std::string, pipeline::BLPImage>& textures,
+                                 size_t& next, float budgetMs);
 
     /**
      * Render terrain

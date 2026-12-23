@@ -169,6 +169,7 @@ struct FinalizingTile {
 
     // Incremental terrain upload state (splits TERRAIN phase across frames)
     bool terrainPreloaded = false;  // True after preloaded textures uploaded
+    size_t terrainTextureNext = 0;  // Next preloaded texture to upload
     int terrainChunkNext = 0;       // Next chunk index to upload (0-255, row-major)
     bool terrainMeshDone = false;   // True when all chunks uploaded
 
@@ -394,9 +395,10 @@ private:
 
     /**
      * Advance incremental finalization of a tile (one bounded unit of work).
+     * Stops at budgetMs where the work can be split; 0 is no limit.
      * Returns true when the tile is fully finalized (phase == DONE).
      */
-    bool advanceFinalization(FinalizingTile& ft);
+    bool advanceFinalization(FinalizingTile& ft, float budgetMs);
 
     /**
      * Background worker thread loop

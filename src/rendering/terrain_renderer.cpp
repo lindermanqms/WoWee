@@ -16,7 +16,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <iterator>
 #include <unordered_set>
 #include <limits>
 #include <cstring>
@@ -630,10 +632,13 @@ bool TerrainRenderer::evictTexturesFor(size_t needBytes) {
     std::sort(candidates.begin(), candidates.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
 
+    // Past what was asked for, so that the next few thousand alpha maps do not
+    // each come back here: finding what is in use walks every chunk there is.
+    const size_t headroom = textureCacheBudgetBytes_ / 32;
     std::vector<VkTexture*> retired;
     size_t freedBytes = 0;
     for (const auto& [lastUse, key] : candidates) {
-        if (textureCacheBytes_ + needBytes <= textureCacheBudgetBytes_) break;
+        if (textureCacheBytes_ + needBytes + headroom <= textureCacheBudgetBytes_) break;
         auto it = textureCache.find(key);
         if (it == textureCache.end()) continue;
         textureCacheBytes_ -= it->second.approxBytes;
@@ -732,8 +737,9 @@ VkTexture* TerrainRenderer::loadTexture(const std::string& path) {
     return raw;
 }
 
-void TerrainRenderer::uploadPreloadedTextures(
-    const std::unordered_map<std::string, pipeline::BLPImage>& textures) {
+bool TerrainRenderer::uploadPreloadedTextures(
+    const std::unordered_map<std::string, pipeline::BLPImage>& textures,
+    size_t& next, float budgetMs) {
     auto normalizeKey = [](std::string key) {
         std::replace(key.begin(), key.end(), '/', '\\');
         std::transform(key.begin(), key.end(), key.begin(),
@@ -744,11 +750,21 @@ void TerrainRenderer::uploadPreloadedTextures(
     evictProtectFrom_ = textureCacheCounter_ + 1;
     vkCtx->beginUploadBatch();
 
-    for (const auto& [path, blp] : textures) {
+    const auto start = std::chrono::steady_clock::now();
+    bool worked = false;
+    for (auto at = std::next(textures.begin(), static_cast<std::ptrdiff_t>(next));
+         at != textures.end(); ++at) {
+        if (worked && budgetMs > 0.0f && std::chrono::duration<float, std::milli>(
+                std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+            break;
+        }
+        ++next;
+        const auto& [path, blp] = *at;
         std::string key = normalizeKey(path);
         if (textureCache.find(key) != textureCache.end()) continue;
         if (!blp.isValid()) continue;
 
+        worked = true;
         // This path added to the cache without consulting the budget at all,
         // so the preload for one tile could carry it past the limit and the
         // next loadTexture would find no room.
@@ -768,6 +784,7 @@ void TerrainRenderer::uploadPreloadedTextures(
     }
 
     vkCtx->endUploadBatch();
+    return next >= textures.size();
 }
 
 VkTexture* TerrainRenderer::createAlphaTexture(const std::vector<uint8_t>& alphaData) {
