@@ -1721,6 +1721,7 @@ TEST_CASE("a frame that asks for a size and resolves to none is distinguishable"
     // Scaled to nothing: still shown, still asking for 200x100, resolving to
     // nothing at all.
     tree.get(sized)->scale = 0.0f;
+    tree.markLayoutDirty();
     tree.layout(kScreenW, kScreenH);
     const Widget* w = tree.get(sized);
     CHECK(w->visible);
